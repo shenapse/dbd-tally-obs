@@ -18,6 +18,7 @@ import { z } from 'zod';
 import { isAdmin, linkToken } from './auth';
 import type { RpcResult } from './eventRoom';
 import { openApiDocument } from './openapi';
+import { Blocklist, allow, clientIp, type Limiter } from './rateLimit';
 
 export { EventRoom } from './eventRoom';
 
@@ -28,6 +29,9 @@ const HOUR_MS = 3_600_000;
 /** Max body of POST /api/admin/import. */
 export const IMPORT_MAX_BYTES = 50 * 1024 * 1024;
 const REHEARSAL_MAX_BODY = 64 * 1024;
+const CREATE_EVENT_MAX_BODY = 16 * 1024;
+/** Seconds a client should wait after a 429 from a per-minute limiter. */
+const RATE_LIMIT_RETRY_S = 60;
 /** Expired sandbox events purged per scheduled run. */
 const PURGE_BATCH = 50;
 
@@ -133,6 +137,33 @@ export function rehearsalName(src: I18nText): I18nText {
   return out;
 }
 
+/**
+ * Per-IP limiters (Workers Rate Limiting API). Tests may substitute fakes here; otherwise the
+ * `ratelimits` bindings from wrangler.jsonc are used, and a missing binding means no limit.
+ */
+export const rateLimiters: { admin?: Limiter; authFail?: Limiter } = {};
+/** IPs that exceeded the failed-auth limit recently (per isolate): refused before any work. */
+export const authFailBlocklist = new Blocklist();
+
+const rateLimited = (c: Context, retryAfterS = RATE_LIMIT_RETRY_S) => {
+  c.header('Retry-After', String(retryAfterS));
+  return c.json({ error: 'rate_limited' } satisfies ApiError, 429);
+};
+
+/** Read a JSON body of at most `maxBytes`: the parsed value, or the error response to send. */
+async function jsonBody(c: Context, maxBytes: number, allowEmpty = false): Promise<{ value: unknown } | { res: Response }> {
+  if (Number(c.req.header('Content-Length') ?? 0) > maxBytes) return { res: c.json({ error: 'payload_too_large' }, 413) };
+  const buf = await c.req.arrayBuffer();
+  if (buf.byteLength > maxBytes) return { res: c.json({ error: 'payload_too_large' }, 413) };
+  const text = new TextDecoder().decode(buf);
+  if (allowEmpty && !text.trim()) return { value: {} };
+  try {
+    return { value: JSON.parse(text) };
+  } catch {
+    return { res: c.json({ error: 'invalid_json' }, 400) };
+  }
+}
+
 const app = new Hono<{ Bindings: Env }>();
 
 app.onError((err, c) => {
@@ -140,21 +171,32 @@ app.onError((err, c) => {
   return c.json({ error: 'internal_error' }, 500);
 });
 
+// Security headers on every API response (WebSocket upgrades excepted). Authenticated responses
+// must never be cached; endpoints that set their own Cache-Control (openapi.json) keep it.
+app.use('/api/*', async (c, next) => {
+  await next();
+  if (c.res.status === 101) return;
+  const res = new Response(c.res.body, c.res);
+  res.headers.set('X-Content-Type-Options', 'nosniff');
+  res.headers.set('Referrer-Policy', 'no-referrer');
+  if (!res.headers.has('Cache-Control')) res.headers.set('Cache-Control', 'no-store');
+  c.res = res;
+});
+
 // ---- Admin (instance registry) ----
 
 app.use('/api/admin/*', async (c, next) => {
+  // Counted before the key check, so guessing the key is limited too.
+  if (!(await allow(rateLimiters.admin ?? c.env.ADMIN_RATE_LIMITER, clientIp(c.req.raw)))) return rateLimited(c);
   if (!(await isAdmin(c.req.raw, c.env.ADMIN_KEY))) return c.json({ error: 'unauthorized' }, 401);
   await ensureSchema(c.env);
   await next();
 });
 
 app.post('/api/admin/events', async (c) => {
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return c.json({ error: 'invalid_json' }, 400);
-  }
+  const parsed = await jsonBody(c, CREATE_EVENT_MAX_BODY);
+  if ('res' in parsed) return parsed.res;
+  const body = parsed.value;
   const p = CreateEventSchema.safeParse(body);
   if (!p.success) return c.json({ error: 'invalid_request', message: p.error.issues[0]?.message }, 400);
   const { name, mode } = p.data;
@@ -196,16 +238,10 @@ app.post('/api/admin/import', async (c) => {
   const body = c.req.raw.body;
   if (!body) return c.json({ error: 'invalid_json' }, 400);
   const eventId = randomHex(16);
-  const r = unwrap(c, await roomFor(c.env, eventId).importEvent(eventId, body, IMPORT_MAX_BYTES));
+  const r = unwrap(c, await roomFor(c.env, eventId).importEvent(eventId, body, IMPORT_MAX_BYTES, clock.now()));
   if (r.res) return r.res;
-  const { organizer, name, mode, sandbox, ttlHours } = r.value;
-  await registerEvent(c.env, {
-    id: eventId,
-    name: name.primary,
-    mode,
-    sandbox,
-    expiresAt: sandbox ? clock.now() + (ttlHours ?? REHEARSAL_DEFAULT_TTL_HOURS) * HOUR_MS : null,
-  });
+  const { organizer, name, mode, sandbox, expiresAt } = r.value;
+  await registerEvent(c.env, { id: eventId, name: name.primary, mode, sandbox, expiresAt });
   return c.json({ eventId, organizer } satisfies CreateEventResponse, 201);
 });
 
@@ -240,6 +276,20 @@ app.use('/api/e/*', async (c, next) => {
   }
 });
 
+// Failed bearer auth (401) is counted per IP; past the limit the IP gets 429 for a while,
+// before any work is done for it.
+app.use('/api/e/*', async (c, next) => {
+  const ip = clientIp(c.req.raw);
+  const blocked = authFailBlocklist.blockedFor(ip, Date.now());
+  if (blocked > 0) return rateLimited(c, blocked);
+  await next();
+  if (c.res.status !== 401) return;
+  if (!(await allow(rateLimiters.authFail ?? c.env.AUTH_FAIL_RATE_LIMITER, ip))) {
+    authFailBlocklist.block(ip, Date.now() + RATE_LIMIT_RETRY_S * 1000);
+    c.res = rateLimited(c);
+  }
+});
+
 app.use('/api/e/:eventId/*', async (c, next) => {
   const gate = await eventGate(c.env, c.req.param('eventId'));
   if (gate) return c.json(gate.body, gate.status);
@@ -252,22 +302,13 @@ app.post('/api/e/:eventId/rehearsal', async (c) => {
   const sourceId = c.req.param('eventId');
   const src = unwrap(c, await roomFor(c.env, sourceId).copySource(linkToken(c.req.raw)));
   if (src.res) return src.res;
-  const len = Number(c.req.header('Content-Length') ?? 0);
-  if (len > REHEARSAL_MAX_BODY) return c.json({ error: 'payload_too_large' }, 413);
-  const text = await c.req.text();
-  let raw: unknown = {};
-  if (text.trim()) {
-    try {
-      raw = JSON.parse(text);
-    } catch {
-      return c.json({ error: 'invalid_json' }, 400);
-    }
-  }
-  const p = RehearsalRequestSchema.safeParse(raw);
+  const parsed = await jsonBody(c, REHEARSAL_MAX_BODY, true);
+  if ('res' in parsed) return parsed.res;
+  const p = RehearsalRequestSchema.safeParse(parsed.value);
   if (!p.success) return c.json({ error: 'invalid_request', message: p.error.issues[0]?.message }, 400);
   const { copyLinks = false, includeOverrides = false, ttlHours = REHEARSAL_DEFAULT_TTL_HOURS } = p.data;
   // RPC typing flattens tuples; the value is a structured clone of the source head state.
-  const { links } = src.value;
+  const { links, privateEvent } = src.value;
   const state = src.value.state as unknown as TournamentState;
   const name = p.data.name ?? rehearsalName(state.config.name);
   const events = configSeedEvents(state, { config: { sandbox: true, name }, includeOverrides });
@@ -278,9 +319,12 @@ app.post('/api/e/:eventId/rehearsal', async (c) => {
     : [];
 
   const eventId = randomHex(16);
-  const seeded = unwrap(c, await roomFor(c.env, eventId).initSeeded({ eventId, events, links: copied }));
-  if (seeded.res) return seeded.res;
   const expiresAt = clock.now() + ttlHours * HOUR_MS;
+  const seeded = unwrap(
+    c,
+    await roomFor(c.env, eventId).initSeeded({ eventId, events, links: copied, expiresAt, privateEvent }),
+  );
+  if (seeded.res) return seeded.res;
   await registerEvent(c.env, {
     id: eventId,
     name: name.primary,
@@ -304,7 +348,15 @@ app.all('/api/e/:eventId/*', async (c) => {
 app.all('/api/*', (c) => c.json({ error: 'not_found' }, 404));
 
 // Non-API paths normally never reach the worker (assets + SPA fallback); handle them if they do.
-app.all('*', (c) => (c.env.ASSETS ? c.env.ASSETS.fetch(c.req.raw) : c.json({ error: 'not_found' }, 404)));
+// (Assets normally bypass the worker entirely, so this header only applies on this fallback path;
+// see README for the platform-served case.)
+app.all('*', async (c) => {
+  if (!c.env.ASSETS) return c.json({ error: 'not_found' }, 404);
+  const asset = await c.env.ASSETS.fetch(c.req.raw);
+  const res = new Response(asset.body, asset);
+  res.headers.set('Referrer-Policy', 'no-referrer');
+  return res;
+});
 
 // ---- Scheduled: purge expired sandbox events ----
 

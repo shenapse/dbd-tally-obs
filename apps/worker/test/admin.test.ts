@@ -22,7 +22,7 @@ describe('admin', () => {
     const c = client(eventId, organizer.token);
     const me = await c.get('/me');
     expect(me.status).toBe(200);
-    expect(me.body).toEqual({ eventId, linkId: organizer.linkId, role: 'organizer', label: 'Organizer' });
+    expect(me.body).toEqual({ eventId, linkId: organizer.linkId, role: 'organizer', label: 'Organizer', expiresAt: null });
 
     const log = await c.get('/log?after=0');
     expect(log.body.reset).toBe(false);

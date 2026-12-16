@@ -44,6 +44,7 @@ const commonErrors = {
   '401': errorResponse('Missing, malformed, revoked or unknown token (`unauthorized`).'),
   '404': errorResponse('Unknown event (`unknown_event`) or route (`not_found`).'),
   '410': errorResponse('The event was a rehearsal (sandbox) copy and has expired (`expired`).'),
+  '429': errorResponse('Too many failed authentications from this IP (`rate_limited`); see `Retry-After`.'),
 };
 
 const staffOp = (summary: string, method = 'get') => ({
@@ -102,7 +103,11 @@ export function openApiDocument(): Json {
         '## Errors',
         'Errors are JSON `{error, message?, index?}` with a stable machine-readable `error` code, e.g.',
         '`unauthorized` (401), `forbidden` (403), `unknown_event` / `not_found` (404), `expired` (410),',
-        '`invalid_delay` (400).',
+        '`invalid_delay` (400), `rate_limited` (429, with `Retry-After` in seconds).',
+        '',
+        '## Rate limits',
+        'Repeated failed authentication (401) from one IP is answered with `429 rate_limited` for a while.',
+        'Poll `/log?after=<cursor>` at a modest rate (e.g. every 1–5 s), or use the WebSocket.',
         '',
         '## CORS',
         'GET requests on `/api/e/*` and this document are allowed from any origin.',
@@ -253,6 +258,10 @@ export function openApiDocument(): Json {
             linkId: { type: 'string' },
             role: { type: 'string', enum: [...ROLES] },
             label: { type: 'string' },
+            expiresAt: {
+              type: ['integer', 'null'],
+              description: 'Rehearsal (sandbox) events: ms epoch after which the event is gone (`410 expired`). Null otherwise.',
+            },
           },
         },
         EventInput: input,

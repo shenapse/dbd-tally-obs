@@ -7,12 +7,17 @@ import {
   EventInputSchema,
   ImportRequestSchema,
   MAX_DELAY_MS,
+  OVERLAY_ANCHORS,
+  PrivateEventInfoSchema,
+  PrivateMatchupInfoSchema,
   Projector,
+  REHEARSAL_DEFAULT_TTL_HOURS,
   ROLES,
   SCENES,
   TOKEN_RE,
   annotateUndone,
   authorize,
+  defaultLayout,
   findExportLogError,
   defaultCasterState,
   effectiveCursor,
@@ -37,12 +42,16 @@ import {
   type LogResponse,
   type MeResponse,
   type Mode,
+  type PrivateEventInfo,
+  type PrivateInfo,
+  type PrivateMatchupInfo,
   type Role,
   type SnapshotResponse,
   type TournamentState,
   type WsServerMessage,
 } from '@dto/core';
 import { linkToken, sha256Hex } from './auth';
+import { FloodCounter, TokenBuckets } from './rateLimit';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -55,6 +64,8 @@ interface Link {
   delayMs: number;
   revoked: boolean;
   createdAt: number;
+  /** Recreated by an import. Stays set after a reissue (the UI may still say "imported"). */
+  imported: boolean;
 }
 
 interface Claim {
@@ -94,6 +105,8 @@ export interface InitRequest {
   name: I18nText;
   mode: Mode;
   sandbox?: boolean;
+  /** Sandbox events: ms epoch of expiry (as registered). */
+  expiresAt?: number | null;
 }
 
 /** Result of an RPC call from the worker: either a value or an HTTP error to relay. */
@@ -103,6 +116,8 @@ export type RpcResult<T> = { ok: true; value: T } | { ok: false; status: number;
 export interface CopySource {
   state: TournamentState;
   links: LinkInfo[];
+  /** Event-level private notes (copied into the rehearsal; matchup notes are not). */
+  privateEvent: PrivateEventInfo;
 }
 
 /** Initialise a new room from a list of events (rehearsal copies). */
@@ -112,6 +127,10 @@ export interface SeedRequest {
   events: EventInput[];
   /** Extra links to create with fresh tokens. */
   links: { role: Role; label: string; delayMs: number }[];
+  /** ms epoch of expiry (sandbox), stored for /me. */
+  expiresAt?: number | null;
+  /** Event-level private notes to start with. */
+  privateEvent?: PrivateEventInfo;
 }
 export interface SeedResult {
   organizer: { linkId: string; token: string };
@@ -123,13 +142,15 @@ export interface ImportResult {
   name: I18nText;
   mode: Mode;
   sandbox: boolean;
-  ttlHours?: number;
+  /** ms epoch of expiry (sandbox imports), else null. */
+  expiresAt: number | null;
 }
 
 class HttpError extends Error {
   constructor(
     readonly status: number,
     readonly body: ApiError,
+    readonly headers: Record<string, string> = {},
   ) {
     super(body.error);
   }
@@ -139,8 +160,8 @@ const fail = (status: number, error: string, extra: Omit<ApiError, 'error'> = {}
   throw new HttpError(status, { error, ...extra });
 };
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers } });
 
 // ---------------------------------------------------------------------------
 // Request schemas (worker-local)
@@ -166,6 +187,16 @@ const CasterPatchSchema = z.object({
       delayMs: z.number().int().min(0).max(MAX_DELAY_MS).optional(),
       mode: z.enum(['follow', 'hold']).optional(),
       holdCursor: z.number().int().min(0).optional(),
+      /** Full layout object (no partial layout patches). */
+      layout: z
+        .object({
+          anchor: z.enum(OVERLAY_ANCHORS),
+          offsetX: z.number().int().min(0).max(400),
+          offsetY: z.number().int().min(0).max(400),
+          scale: z.number().int().min(50).max(150),
+        })
+        .strict()
+        .optional(),
     })
     .strict(),
   confirm: z.boolean().optional(),
@@ -180,8 +211,27 @@ const CasterStepSchema = z.object({
 export const WS_AUTH_TIMEOUT_MS = 10_000;
 /** Max log entries per WebSocket message. */
 export const WS_CHUNK = 500;
-const MAX_BODY_BYTES = 1_000_000;
 const SNAPSHOT_CACHE = 8;
+
+/** Request body caps (bytes) per route. */
+export const BODY_LIMITS = {
+  events: 1_000_000,
+  small: 4 * 1024,
+  privateEvent: 16 * 1024,
+  privateMatchup: 4 * 1024,
+} as const;
+
+/** Appends per link: token bucket (burst, refill per second). */
+export const APPEND_BURST = 50;
+export const APPEND_PER_SEC = 10;
+/** Client WebSocket messages per socket per second before the socket is closed. */
+export const WS_MAX_MSGS_PER_SEC = 20;
+/** Close code for sockets that flood. */
+export const WS_CLOSE_RATE_LIMITED = 4008;
+
+const HOUR_MS = 3_600_000;
+const PRIVATE_EVENT_KEY = 'event';
+const PRIVATE_MATCHUP_PREFIX = 'matchup:';
 
 // ---------------------------------------------------------------------------
 
@@ -196,8 +246,13 @@ export class EventRoom extends DurableObject<Env> {
   private linkCache: Map<string, Link> | null = null;
   private claimCache: Map<string, Claim> | null = null;
   private casterCache = new Map<string, CasterState>();
+  private privateCache: PrivateInfo | null = null;
   /** Reduced state per cursor. A log prefix never changes, so entries never go stale. */
   private snapshots = new Map<string, TournamentState>();
+  /** Append rate per link (in memory; resets on eviction). Tests may tune burst/perSec. */
+  readonly appendBuckets = new TokenBuckets(APPEND_BURST, APPEND_PER_SEC);
+  /** Client messages per socket (in memory). */
+  readonly wsFlood = new FloodCounter<WebSocket>(WS_MAX_MSGS_PER_SEC);
 
   /** Test hook: added to the wall clock. */
   clockOffsetMs = 0;
@@ -219,7 +274,13 @@ export class EventRoom extends DurableObject<Env> {
       CREATE UNIQUE INDEX IF NOT EXISTS links_token ON links (token_hash);
       CREATE TABLE IF NOT EXISTS claims (matchup_id TEXT PRIMARY KEY, link_id TEXT NOT NULL, since INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS caster_state (link_id TEXT PRIMARY KEY, json TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS private_kv (key TEXT PRIMARY KEY, json TEXT NOT NULL);
     `);
+    // Rooms created before links.imported existed.
+    const cols = this.sql.exec<{ name: string }>('PRAGMA table_info(links)').toArray();
+    if (!cols.some((c) => c.name === 'imported')) {
+      this.sql.exec('ALTER TABLE links ADD COLUMN imported INTEGER NOT NULL DEFAULT 0');
+    }
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'));
   }
 
@@ -264,6 +325,7 @@ export class EventRoom extends DurableObject<Env> {
         delay_ms: number;
         revoked: number;
         created_at: number;
+        imported: number;
       }>('SELECT * FROM links ORDER BY created_at, id');
       for (const r of rows) {
         this.linkCache.set(r.id, {
@@ -274,6 +336,7 @@ export class EventRoom extends DurableObject<Env> {
           delayMs: r.delay_ms,
           revoked: !!r.revoked,
           createdAt: r.created_at,
+          imported: !!r.imported,
         });
       }
     }
@@ -299,12 +362,42 @@ export class EventRoom extends DurableObject<Env> {
     let cs = this.casterCache.get(linkId);
     if (!cs) {
       const row = this.sql.exec<{ json: string }>('SELECT json FROM caster_state WHERE link_id = ?', linkId).toArray()[0];
-      cs = row
-        ? { ...defaultCasterState(), ...(JSON.parse(row.json) as Partial<CasterState>) }
-        : defaultCasterState(this.links().get(linkId)?.delayMs ?? DEFAULT_CASTER_DELAY_MS);
+      if (row) {
+        const stored = JSON.parse(row.json) as Partial<CasterState>;
+        // States saved before `layout` existed get the default layout.
+        cs = { ...defaultCasterState(), ...stored, layout: { ...defaultLayout(), ...stored.layout } };
+      } else cs = defaultCasterState(this.links().get(linkId)?.delayMs ?? DEFAULT_CASTER_DELAY_MS);
       this.casterCache.set(linkId, cs);
     }
     return cs;
+  }
+
+  /** Private staff notes (never part of the log). */
+  private privateInfo(): PrivateInfo {
+    if (!this.privateCache) {
+      const info: PrivateInfo = { event: {}, matchups: {} };
+      for (const r of this.sql.exec<{ key: string; json: string }>('SELECT key, json FROM private_kv ORDER BY key')) {
+        if (r.key === PRIVATE_EVENT_KEY) info.event = JSON.parse(r.json) as PrivateEventInfo;
+        else if (r.key.startsWith(PRIVATE_MATCHUP_PREFIX)) {
+          info.matchups[r.key.slice(PRIVATE_MATCHUP_PREFIX.length)] = JSON.parse(r.json) as PrivateMatchupInfo;
+        }
+      }
+      this.privateCache = info;
+    }
+    return this.privateCache;
+  }
+
+  /** Replace (or, if empty, delete) one private-notes key. */
+  private putPrivate(key: string, value: object): void {
+    if (Object.keys(value).length === 0) this.sql.exec('DELETE FROM private_kv WHERE key = ?', key);
+    else {
+      this.sql.exec(
+        'INSERT INTO private_kv (key, json) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET json = excluded.json',
+        key,
+        JSON.stringify(value),
+      );
+    }
+    this.privateCache = null;
   }
 
   private saveCasterState(linkId: string, cs: CasterState): void {
@@ -324,7 +417,7 @@ export class EventRoom extends DurableObject<Env> {
     const { link, token } = await this.makeLink('organizer', 'Organizer', 0);
     this.ctx.storage.transactionSync(() => {
       this.storeLink(link);
-      this.writeMeta(req.eventId);
+      this.writeMeta(req.eventId, req.expiresAt ?? null);
     });
     const payload: { name: I18nText; mode: Mode; sandbox?: boolean } = { name: req.name, mode: req.mode };
     if (req.sandbox) payload.sandbox = true;
@@ -339,7 +432,11 @@ export class EventRoom extends DurableObject<Env> {
       const link = await this.linkByToken(token);
       if (!link) fail(401, 'unauthorized');
       requireRole(link!, 'organizer');
-      return { state: this.projector().state, links: [...this.links().values()].map(linkInfo) };
+      return {
+        state: this.projector().state,
+        links: [...this.links().values()].map(linkInfo),
+        privateEvent: this.privateInfo().event,
+      };
     });
   }
 
@@ -364,7 +461,9 @@ export class EventRoom extends DurableObject<Env> {
         for (const { link } of extra) {
           if (link.role === 'caster') this.saveCasterState(link.id, defaultCasterState(link.delayMs));
         }
-        this.writeMeta(req.eventId);
+        const pe = PrivateEventInfoSchema.safeParse(req.privateEvent ?? {});
+        if (pe.success) this.putPrivate(PRIVATE_EVENT_KEY, pe.data);
+        this.writeMeta(req.eventId, req.expiresAt ?? null);
       });
       if (events.length) this.commit(events, org.link.id);
       return {
@@ -378,7 +477,13 @@ export class EventRoom extends DurableObject<Env> {
    * Initialise an empty room from an export file (an `ImportRequest` JSON body, streamed so it may
    * exceed the RPC message limit). The log is replayed and validated, then stored unchanged.
    */
-  async importEvent(eventId: string, body: ReadableStream<Uint8Array>, maxBytes: number): Promise<RpcResult<ImportResult>> {
+  async importEvent(
+    eventId: string,
+    body: ReadableStream<Uint8Array>,
+    maxBytes: number,
+    /** Worker clock at the request, for the sandbox expiry. */
+    nowMs: number,
+  ): Promise<RpcResult<ImportResult>> {
     return this.rpc(async () => {
       if (this.purged || this.meta('eventId')) fail(409, 'already_initialized');
       const text = await readStreamText(body, maxBytes);
@@ -393,7 +498,8 @@ export class EventRoom extends DurableObject<Env> {
         const issue = p.error.issues[0];
         fail(400, 'invalid_file', { message: issue ? `${issue.path.join('.')}: ${issue.message}` : 'invalid file' });
       }
-      const { file, sandbox = false, ttlHours } = p.data!;
+      const { file, sandbox = false, ttlHours = REHEARSAL_DEFAULT_TTL_HOURS } = p.data!;
+      const expiresAt = sandbox ? nowMs + ttlHours * HOUR_MS : null;
       const entries = file.entries as LogEntry[];
       if (!entries.length) fail(422, 'empty_log');
       const structural = findExportLogError(entries);
@@ -427,14 +533,26 @@ export class EventRoom extends DurableObject<Env> {
           revoked: true,
           createdAt: l.createdAt,
           tokenHash: `imported:${randomHex(16)}`,
+          imported: true,
         });
       }
       let org = await this.makeLink('organizer', 'Organizer', 0);
       while (ids.has(org.link.id)) org = await this.makeLink('organizer', 'Organizer', 0);
 
+      // Private notes: keep matchup notes only for matchups that exist after replay.
+      const priv = file.private;
+      const privRows: [string, object][] = [];
+      if (priv) {
+        privRows.push([PRIVATE_EVENT_KEY, priv.event]);
+        for (const [m, info] of Object.entries(priv.matchups)) {
+          if (proj.state.matchups[m]) privRows.push([PRIVATE_MATCHUP_PREFIX + m, info]);
+        }
+      }
+
       this.ctx.storage.transactionSync(() => {
         for (const l of [...imported, org.link]) this.storeLink(l);
-        this.writeMeta(eventId);
+        for (const [k, v] of privRows) this.putPrivate(k, v);
+        this.writeMeta(eventId, expiresAt);
         for (const e of entries) {
           this.sql.exec(
             'INSERT INTO log (seq, ts, actor, type, payload) VALUES (?, ?, ?, ?, ?)',
@@ -456,7 +574,7 @@ export class EventRoom extends DurableObject<Env> {
         name: file.event.name,
         mode: file.event.mode,
         sandbox,
-        ...(ttlHours !== undefined ? { ttlHours } : {}),
+        expiresAt,
       };
     });
   }
@@ -479,8 +597,10 @@ export class EventRoom extends DurableObject<Env> {
     this.linkCache = null;
     this.claimCache = null;
     this.casterCache.clear();
+    this.privateCache = null;
     this.snapshots.clear();
     this.revIdx = null;
+    this.appendBuckets.clear();
   }
 
   private async rpc<T>(fn: () => Promise<T>): Promise<RpcResult<T>> {
@@ -498,9 +618,16 @@ export class EventRoom extends DurableObject<Env> {
   }
 
   /** Marks the room initialised. Call inside a transaction with the rest of the initial data. */
-  private writeMeta(eventId: string): void {
+  private writeMeta(eventId: string, expiresAt: number | null): void {
     this.sql.exec('INSERT INTO meta (key, value) VALUES (?, ?)', 'eventId', eventId);
     this.sql.exec('INSERT INTO meta (key, value) VALUES (?, ?)', 'createdAt', String(this.now()));
+    // Rooms initialised before this key existed report null.
+    this.sql.exec('INSERT INTO meta (key, value) VALUES (?, ?)', 'expiresAt', JSON.stringify(expiresAt));
+  }
+
+  private expiresAt(): number | null {
+    const v = this.meta('expiresAt');
+    return v ? (JSON.parse(v) as number | null) : null;
   }
 
   // -------------------------------------------------------------------------
@@ -510,7 +637,7 @@ export class EventRoom extends DurableObject<Env> {
     try {
       return await this.route(request);
     } catch (e) {
-      if (e instanceof HttpError) return json(e.body, e.status);
+      if (e instanceof HttpError) return json(e.body, e.status, e.headers);
       console.error('EventRoom error', e);
       return json({ error: 'internal_error' } satisfies ApiError, 500);
     }
@@ -543,7 +670,11 @@ export class EventRoom extends DurableObject<Env> {
         if (parts.length === 1) return json(this.snapshot(this.viewFor(link, this.requestedApiDelay(link, url))));
         break;
       case 'POST events':
-        if (parts.length === 1) return json(this.append(link, await readJson(req)));
+        if (parts.length === 1) {
+          if (!isStaff(link.role)) fail(403, 'forbidden');
+          this.checkAppendRate(link);
+          return json(this.append(link, await readJson(req, BODY_LIMITS.events)));
+        }
         break;
       case 'GET actors':
         if (parts.length === 1) {
@@ -565,10 +696,10 @@ export class EventRoom extends DurableObject<Env> {
         }
         break;
       case 'POST claims':
-        if (parts.length === 1) return json(this.claim(link, await readJson(req)));
+        if (parts.length === 1) return json(this.claim(link, await readJson(req, BODY_LIMITS.small)));
         break;
       case 'DELETE claims':
-        if (parts.length === 2) return json(this.release(link, decodeURIComponent(parts[1]!)));
+        if (parts.length === 2) return json(this.release(link, decodePart(parts[1]!)));
         break;
       case 'GET links':
         if (parts.length === 1) {
@@ -578,7 +709,7 @@ export class EventRoom extends DurableObject<Env> {
         break;
       case 'POST links':
         requireRole(link, 'organizer');
-        if (parts.length === 1) return json(await this.createLink(await readJson(req)));
+        if (parts.length === 1) return json(await this.createLink(await readJson(req, BODY_LIMITS.small)));
         if (parts.length === 3 && parts[2] === 'revoke') return json(this.revokeLink(link, parts[1]!));
         if (parts.length === 3 && parts[2] === 'reissue') return json(await this.reissueLink(parts[1]!));
         break;
@@ -588,11 +719,29 @@ export class EventRoom extends DurableObject<Env> {
         break;
       case 'PATCH caster':
         requireRole(link, 'caster');
-        if (parts.length === 1) return json(this.patchCaster(link, await readJson(req)));
+        if (parts.length === 1) return json(this.patchCaster(link, await readJson(req, BODY_LIMITS.small)));
         break;
       case 'POST caster':
         requireRole(link, 'caster');
-        if (parts.length === 2 && parts[1] === 'step') return json(this.stepCaster(link, await readJson(req)));
+        if (parts.length === 2 && parts[1] === 'step') return json(this.stepCaster(link, await readJson(req, BODY_LIMITS.small)));
+        break;
+      case 'GET private':
+        if (parts.length === 1) {
+          requireStaff(link);
+          return json(this.privateInfo());
+        }
+        break;
+      case 'PUT private':
+        if (parts.length === 2 && parts[1] === 'event') {
+          requireOrganizerOrOperator(link);
+          return json(this.putPrivateEvent(await readJson(req, BODY_LIMITS.privateEvent)));
+        }
+        if (parts.length === 3 && parts[1] === 'matchups') {
+          requireStaff(link);
+          return json(
+            this.putPrivateMatchup(link, decodePart(parts[2]!), await readJson(req, BODY_LIMITS.privateMatchup)),
+          );
+        }
         break;
     }
     return fail(404, 'not_found');
@@ -612,7 +761,13 @@ export class EventRoom extends DurableObject<Env> {
   }
 
   private me(link: Link, eventId: string): MeResponse {
-    return { eventId, linkId: link.id, role: link.role, label: link.label };
+    return { eventId, linkId: link.id, role: link.role, label: link.label, expiresAt: this.expiresAt() };
+  }
+
+  /** 429 when a link appends faster than its token bucket allows. */
+  private checkAppendRate(link: Link): void {
+    const wait = this.appendBuckets.take(link.id, this.now());
+    if (wait > 0) throw new HttpError(429, { error: 'rate_limited' }, { 'Retry-After': String(wait) });
   }
 
   // -------------------------------------------------------------------------
@@ -698,7 +853,6 @@ export class EventRoom extends DurableObject<Env> {
   // Append
 
   private append(link: Link, body: unknown): { entries: LogEntry[] } {
-    if (!isStaff(link.role)) fail(403, 'forbidden');
     const parsed = EventBatchSchema.safeParse(body);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
@@ -815,6 +969,37 @@ export class EventRoom extends DurableObject<Env> {
   }
 
   // -------------------------------------------------------------------------
+  // Private staff notes
+
+  private putPrivateEvent(body: unknown): PrivateInfo {
+    const p = PrivateEventInfoSchema.strict().safeParse(body);
+    if (!p.success) fail(400, 'invalid_request', { message: issueMessage(p.error!) });
+    this.putPrivate(PRIVATE_EVENT_KEY, p.data!);
+    return this.broadcastPrivate();
+  }
+
+  private putPrivateMatchup(link: Link, matchupId: string, body: unknown): PrivateInfo {
+    if (!idSchema.safeParse(matchupId).success || !this.projector().state.matchups[matchupId]) {
+      fail(422, 'unknown_matchup');
+    }
+    if (link.role === 'inputter') {
+      if (this.claims().get(matchupId)?.linkId !== link.id) fail(403, 'claim_required');
+    } else requireOrganizerOrOperator(link);
+    const p = PrivateMatchupInfoSchema.strict().safeParse(body);
+    if (!p.success) fail(400, 'invalid_request', { message: issueMessage(p.error!) });
+    this.putPrivate(PRIVATE_MATCHUP_PREFIX + matchupId, p.data!);
+    return this.broadcastPrivate();
+  }
+
+  /** Push the private notes to every staff socket (never caster/api). Returns them. */
+  private broadcastPrivate(): PrivateInfo {
+    const info = this.privateInfo();
+    const msg: WsServerMessage = { type: 'private', ...info };
+    for (const { ws, att } of this.sockets()) if (att.authed && isStaff(att.role)) send(ws, msg);
+    return info;
+  }
+
+  // -------------------------------------------------------------------------
   // Links
 
   /** A new link with a fresh token (not stored yet). */
@@ -828,13 +1013,14 @@ export class EventRoom extends DurableObject<Env> {
       delayMs,
       revoked: false,
       createdAt: this.now(),
+      imported: false,
     };
     return { link, token };
   }
 
   private storeLink(link: Link): void {
     this.sql.exec(
-      'INSERT INTO links (id, role, token_hash, label, delay_ms, revoked, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO links (id, role, token_hash, label, delay_ms, revoked, created_at, imported) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       link.id,
       link.role,
       link.tokenHash,
@@ -842,6 +1028,7 @@ export class EventRoom extends DurableObject<Env> {
       link.delayMs,
       link.revoked ? 1 : 0,
       link.createdAt,
+      link.imported ? 1 : 0,
     );
     this.links().set(link.id, link);
   }
@@ -926,6 +1113,7 @@ export class EventRoom extends DurableObject<Env> {
       event: { id: eventId, name: config.name, mode: config.mode, sandbox: !!config.sandbox },
       links: [...this.links().values()].map(linkInfo),
       entries: this.entries as LogEntry[],
+      private: this.privateInfo(),
     };
     return new Response(JSON.stringify(file), {
       headers: {
@@ -1005,6 +1193,15 @@ export class EventRoom extends DurableObject<Env> {
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     if (this.purged) return;
+    if (!this.wsFlood.hit(ws, this.now())) {
+      send(ws, { type: 'error', error: 'rate_limited' });
+      try {
+        ws.close(WS_CLOSE_RATE_LIMITED, 'rate_limited');
+      } catch {
+        // already closed
+      }
+      return;
+    }
     if (typeof message !== 'string' || message.length > 8192) {
       send(ws, { type: 'error', error: 'invalid_message' });
       return;
@@ -1047,7 +1244,10 @@ export class EventRoom extends DurableObject<Env> {
     authed.sent = view.cursor;
     authed.hz = view.horizon ?? view.cursor;
     ws.serializeAttachment(authed);
-    if (isStaff(link.role)) send(ws, { type: 'claims', claims: this.claimInfos() });
+    if (isStaff(link.role)) {
+      send(ws, { type: 'claims', claims: this.claimInfos() });
+      send(ws, { type: 'private', ...this.privateInfo() });
+    }
     if (link.role === 'caster') send(ws, { type: 'caster', ...this.casterResponse(link.id) });
     this.scheduleAlarm();
   }
@@ -1155,19 +1355,39 @@ function requireRole(link: Link, role: Role): void {
   if (link.role !== role) fail(403, 'forbidden');
 }
 
+function requireOrganizerOrOperator(link: Link): void {
+  if (link.role !== 'organizer' && link.role !== 'operator') fail(403, 'forbidden');
+}
+
 function requireStaff(link: Link): void {
   if (!isStaff(link.role)) fail(403, 'forbidden');
 }
 
 function linkInfo(l: Link): LinkInfo {
-  return { id: l.id, role: l.role, label: l.label, delayMs: l.delayMs, revoked: l.revoked, createdAt: l.createdAt };
+  const info: LinkInfo = { id: l.id, role: l.role, label: l.label, delayMs: l.delayMs, revoked: l.revoked, createdAt: l.createdAt };
+  if (l.imported) info.imported = true;
+  return info;
 }
 
-async function readJson(req: Request): Promise<unknown> {
+/** A URL path segment, decoded (404 `not_found` if malformed). */
+function decodePart(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return fail(404, 'not_found');
+  }
+}
+
+function issueMessage(err: z.ZodError): string {
+  const issue = err.issues[0];
+  return issue ? `${issue.path.join('.') || '(body)'}: ${issue.message}` : 'invalid request';
+}
+
+/** Parse a JSON body of at most `maxBytes` (413 `payload_too_large`, 400 `invalid_json`). */
+async function readJson(req: Request, maxBytes: number): Promise<unknown> {
   const len = Number(req.headers.get('Content-Length') ?? 0);
-  if (len > MAX_BODY_BYTES) fail(413, 'payload_too_large');
-  const text = await req.text();
-  if (text.length > MAX_BODY_BYTES) fail(413, 'payload_too_large');
+  if (len > maxBytes) fail(413, 'payload_too_large');
+  const text = req.body ? await readStreamText(req.body, maxBytes) : '';
   try {
     return JSON.parse(text);
   } catch {
