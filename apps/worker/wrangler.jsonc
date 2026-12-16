@@ -1,0 +1,34 @@
+// Cloudflare Worker for dbd-tally-obs: API (Hono) + EventRoom Durable Objects + D1 registry.
+// The SPA (apps/web) is served from the same Worker through the `assets` binding; when
+// running through the Vite plugin, the plugin replaces `assets.directory` with its client
+// build output. `directory` below is only used by a standalone `wrangler dev`/deploy and
+// points at that same output (build apps/web first).
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "dbd-tally-obs",
+  "main": "src/index.ts",
+  // Keep ≤ the workerd bundled with @cloudflare/vitest-pool-workers (1.20260815).
+  "compatibility_date": "2026-08-01",
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "../web/dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "EVENT_ROOM", "class_name": "EventRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["EventRoom"] }],
+  "d1_databases": [
+    {
+      "binding": "REGISTRY",
+      "database_name": "dbd-tally-obs-registry",
+      // Placeholder for local dev/tests. Replace with the real id from
+      // `cf d1 create dbd-tally-obs-registry` (or `wrangler d1 create`) before deploying.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ]
+  // Secret: ADMIN_KEY (local: .dev.vars; production: `wrangler secret put ADMIN_KEY`).
+}

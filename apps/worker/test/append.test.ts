@@ -1,0 +1,136 @@
+import { describe, expect, it } from 'vitest';
+import { M, client, createEvent, createLink, inc, ref, setupMatchup } from './helpers';
+
+async function setup() {
+  const ev = await createEvent();
+  await setupMatchup(ev.eventId, ev.organizer.token);
+  const inp = await createLink(ev.eventId, ev.organizer.token, 'inputter');
+  const inp2 = await createLink(ev.eventId, ev.organizer.token, 'inputter');
+  const op = await createLink(ev.eventId, ev.organizer.token, 'operator');
+  return {
+    ...ev,
+    org: client(ev.eventId, ev.organizer.token),
+    inp: client(ev.eventId, inp.token),
+    inpId: inp.link.id,
+    inp2: client(ev.eventId, inp2.token),
+    op: client(ev.eventId, op.token),
+  };
+}
+
+describe('append', () => {
+  it('rejects schema errors with 400 and the failing index', async () => {
+    const { org } = await setup();
+    const r = await org.append(inc(), { type: 'metric.inc', payload: { ref: ref(), metric: 'gens', delta: 'x' } } as never);
+    expect(r.status).toBe(400);
+    expect(r.body).toMatchObject({ error: 'invalid_event', index: 1 });
+    expect((await org.post('/events', { events: [] })).status).toBe(400);
+    expect((await org.post('/events', { nope: 1 })).status).toBe(400);
+  });
+
+  it('rejects unknown matchups with 422', async () => {
+    const { org } = await setup();
+    const r = await org.append({ type: 'metric.inc', payload: { ref: { matchupId: 'zz', game: 0, half: 0 }, metric: 'gens', delta: 1 } });
+    expect(r.status).toBe(422);
+    expect(r.body).toEqual({ error: 'unknown_half', index: 0 });
+    const r2 = await org.append({ type: 'matchup.declareWinner', payload: { matchupId: 'zz', winner: 'a' } });
+    expect(r2.body.error).toBe('unknown_matchup');
+    const r3 = await org.append(inc(6));
+    expect(r3.status).toBe(422);
+    expect(r3.body.error).toBe('out_of_range');
+  });
+
+  it('inputters need a claim; claims are exclusive unless forced by staff', async () => {
+    const { inp, inp2, op, inpId } = await setup();
+    const noClaim = await inp.append(inc());
+    expect(noClaim.status).toBe(403);
+    expect(noClaim.body).toEqual({ error: 'claim_required', index: 0 });
+
+    const c = await inp.post('/claims', { matchupId: M });
+    expect(c.status).toBe(200);
+    expect(c.body.claims).toEqual([expect.objectContaining({ matchupId: M, linkId: inpId, label: 'inputter link' })]);
+    expect((await inp.post('/claims', { matchupId: M })).status).toBe(200); // idempotent
+    expect((await inp.post('/claims', { matchupId: 'zz' })).status).toBe(422);
+
+    const ok = await inp.append(inc());
+    expect(ok.status).toBe(200);
+    expect(ok.body.entries[0]).toMatchObject({ type: 'metric.inc', actor: inpId });
+
+    // Another inputter cannot take it, even with force.
+    expect((await inp2.post('/claims', { matchupId: M })).status).toBe(409);
+    expect((await inp2.post('/claims', { matchupId: M, force: true })).status).toBe(409);
+    expect((await inp2.append(inc())).body.error).toBe('claim_required');
+    expect((await inp2.del(`/claims/${M}`)).status).toBe(403);
+
+    // Operator force-takes it.
+    expect((await op.post('/claims', { matchupId: M })).status).toBe(409);
+    const forced = await op.post('/claims', { matchupId: M, force: true });
+    expect(forced.status).toBe(200);
+    expect((await inp.append(inc())).body.error).toBe('claim_required');
+
+    // Operator releases; inputter 2 claims.
+    expect((await op.del(`/claims/${M}`)).body.claims).toEqual([]);
+    expect((await inp2.post('/claims', { matchupId: M })).status).toBe(200);
+    expect((await inp2.get('/claims')).body.claims).toHaveLength(1);
+  });
+
+  it('inputters cannot append config events', async () => {
+    const { inp } = await setup();
+    await inp.post('/claims', { matchupId: M });
+    const r = await inp.append({ type: 'config.set', payload: { defaultBestOf: 5 } });
+    expect(r.status).toBe(403);
+    expect(r.body.error).toBe('forbidden');
+    const r2 = await inp.append({ type: 'matchup.declareWinner', payload: { matchupId: M, winner: 'a' } });
+    expect(r2.status).toBe(403);
+  });
+
+  it('operators cannot change event config; casters cannot write', async () => {
+    const ev = await setup();
+    expect((await ev.op.append({ type: 'config.set', payload: { defaultBestOf: 5 } })).status).toBe(403);
+    const cas = await createLink(ev.eventId, ev.organizer.token, 'caster');
+    expect((await client(ev.eventId, cas.token).append(inc())).status).toBe(403);
+  });
+
+  it('batches are all-or-nothing and validated in order', async () => {
+    const { org } = await setup();
+    const before = (await org.get('/log')).body.cursor;
+    const bad = await org.append(inc(), inc(), inc(4)); // 1+1+4 > 5
+    expect(bad.status).toBe(422);
+    expect(bad.body).toEqual({ error: 'out_of_range', index: 2 });
+    expect((await org.get('/log')).body.cursor).toBe(before);
+
+    // Later events see earlier ones of the same batch.
+    const ok = await org.append(
+      { type: 'team.upsert', payload: { id: 'tc', name: { primary: 'C' }, short: 'C', color: '#00ff00' } },
+      { type: 'slot.override', payload: { matchupId: M, side: 'a', teamId: 'tc' } },
+      inc(2),
+    );
+    expect(ok.status).toBe(200);
+    const seqs = ok.body.entries.map((e: { seq: number }) => e.seq);
+    expect(seqs).toEqual([before + 1, before + 2, before + 3]);
+    const ts = ok.body.entries.map((e: { ts: number }) => e.ts);
+    expect(new Set(ts).size).toBe(1);
+    const snap = await org.get('/snapshot');
+    expect(snap.body.state.matchups[M].overrides.a).toBe('tc');
+    expect(snap.body.state.matchups[M].games[0].halves[0].values.gens).toBe(2);
+  });
+
+  it('undo and redo via revoke', async () => {
+    const { org, inp, op } = await setup();
+    await inp.post('/claims', { matchupId: M });
+    const a = (await inp.append(inc())).body.entries[0].seq;
+    const gens = async () => (await org.get('/snapshot')).body.state.matchups[M].games[0].halves[0].values.gens ?? 0;
+    expect(await gens()).toBe(1);
+
+    const r1 = await inp.append({ type: 'revoke', payload: { seq: a } });
+    expect(r1.status).toBe(200);
+    expect(await gens()).toBe(0);
+    expect((await inp.append({ type: 'revoke', payload: { seq: a } })).body.error).toBe('already_revoked');
+
+    const r2 = await op.append({ type: 'revoke', payload: { seq: r1.body.entries[0].seq } });
+    expect(r2.status).toBe(200);
+    expect(await gens()).toBe(1);
+
+    // Inputters cannot undo config entries.
+    expect((await inp.append({ type: 'revoke', payload: { seq: 2 } })).body.error).toBe('forbidden');
+  });
+});

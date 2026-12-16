@@ -1,0 +1,922 @@
+import { DurableObject } from 'cloudflare:workers';
+import { z } from 'zod';
+import {
+  DEFAULT_CASTER_DELAY_MS,
+  EventBatchSchema,
+  MAX_DELAY_MS,
+  Projector,
+  ROLES,
+  SCENES,
+  TOKEN_RE,
+  authorize,
+  defaultCasterState,
+  effectiveCursor,
+  horizonSeq,
+  isStaff,
+  nextReleaseAt,
+  randomHex,
+  reduce,
+  validateAgainstState,
+  type ApiError,
+  type CasterResponse,
+  type CasterState,
+  type ClaimInfo,
+  type CreateLinkResponse,
+  type EventInput,
+  type I18nText,
+  type LinkInfo,
+  type LogEntry,
+  type LogResponse,
+  type MeResponse,
+  type Mode,
+  type Role,
+  type SnapshotResponse,
+  type TournamentState,
+  type WsServerMessage,
+} from '@dto/core';
+import { linkToken, sha256Hex } from './auth';
+
+// ---------------------------------------------------------------------------
+// Types
+
+interface Link {
+  id: string;
+  role: Role;
+  tokenHash: string;
+  label: string;
+  delayMs: number;
+  revoked: boolean;
+  createdAt: number;
+}
+
+interface Claim {
+  linkId: string;
+  since: number;
+}
+
+/** What a reader may see right now. */
+interface View {
+  /** Last visible seq. */
+  cursor: number;
+  /** Delay horizon (delayed readers only). */
+  horizon?: number;
+  ahead?: boolean;
+}
+
+/** Per-socket state that survives hibernation (keep it small: ≤ 2 KiB). */
+type Attachment =
+  | { authed: false; deadline: number }
+  | {
+      authed: true;
+      linkId: string;
+      role: Role;
+      /** Last cursor sent to this socket. */
+      sent: number;
+      /** Last horizon sent (delayed readers). */
+      hz: number;
+      /** api role: delay applied to this socket. */
+      delayMs: number;
+    };
+type AuthedAttachment = Extract<Attachment, { authed: true }>;
+
+export interface InitRequest {
+  eventId: string;
+  name: I18nText;
+  mode: Mode;
+  sandbox?: boolean;
+}
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: ApiError,
+  ) {
+    super(body.error);
+  }
+}
+
+const fail = (status: number, error: string, extra: Omit<ApiError, 'error'> = {}): never => {
+  throw new HttpError(status, { error, ...extra });
+};
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
+
+// ---------------------------------------------------------------------------
+// Request schemas (worker-local)
+
+const idSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+
+const ClaimRequestSchema = z.object({ matchupId: idSchema, force: z.boolean().optional() });
+
+const CreateLinkSchema = z.object({
+  role: z.enum(ROLES as unknown as [Role, ...Role[]]),
+  label: z.string().trim().min(1).max(80),
+  delayMs: z.number().int().min(0).max(MAX_DELAY_MS).optional(),
+});
+
+const CasterPatchSchema = z.object({
+  patch: z
+    .object({
+      matchupId: z.string().max(64).nullable().optional(),
+      focusId: z.string().max(64).nullable().optional(),
+      scene: z.enum(SCENES).optional(),
+      lang: z.enum(['en', 'ja']).optional(),
+      visible: z.boolean().optional(),
+      delayMs: z.number().int().min(0).max(MAX_DELAY_MS).optional(),
+      mode: z.enum(['follow', 'hold']).optional(),
+      holdCursor: z.number().int().min(0).optional(),
+    })
+    .strict(),
+  confirm: z.boolean().optional(),
+});
+
+const CasterStepSchema = z.object({
+  count: z.union([z.number().int().min(1).max(1_000_000), z.literal('all')]).optional(),
+  confirm: z.boolean().optional(),
+});
+
+/** Unauthenticated sockets must authenticate within this window. */
+export const WS_AUTH_TIMEOUT_MS = 10_000;
+/** Max log entries per WebSocket message. */
+const WS_CHUNK = 500;
+const MAX_BODY_BYTES = 1_000_000;
+const SNAPSHOT_CACHE = 8;
+
+// ---------------------------------------------------------------------------
+
+/**
+ * One Durable Object per event. Owns the append-only log, role links, claims and
+ * caster state, and enforces per-reader delay so delayed readers never receive
+ * entries beyond their cursor.
+ */
+export class EventRoom extends DurableObject<Env> {
+  private readonly sql: SqlStorage;
+  private proj: Projector | null = null;
+  private linkCache: Map<string, Link> | null = null;
+  private claimCache: Map<string, Claim> | null = null;
+  private casterCache = new Map<string, CasterState>();
+  /** Reduced state per cursor. A log prefix never changes, so entries never go stale. */
+  private snapshots = new Map<number, TournamentState>();
+
+  /** Test hook: added to the wall clock. */
+  clockOffsetMs = 0;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS log (
+        seq INTEGER PRIMARY KEY, ts INTEGER NOT NULL, actor TEXT NOT NULL, type TEXT NOT NULL, payload TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS links (
+        id TEXT PRIMARY KEY, role TEXT NOT NULL, token_hash TEXT NOT NULL, label TEXT NOT NULL,
+        delay_ms INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS links_token ON links (token_hash);
+      CREATE TABLE IF NOT EXISTS claims (matchup_id TEXT PRIMARY KEY, link_id TEXT NOT NULL, since INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS caster_state (link_id TEXT PRIMARY KEY, json TEXT NOT NULL);
+    `);
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'));
+  }
+
+  /** Server clock (ms). Overridable in tests. */
+  now(): number {
+    return Date.now() + this.clockOffsetMs;
+  }
+
+  // -------------------------------------------------------------------------
+  // Lazy-loaded state
+
+  private projector(): Projector {
+    if (!this.proj) {
+      const rows = this.sql.exec<{ seq: number; ts: number; actor: string; type: string; payload: string }>(
+        'SELECT seq, ts, actor, type, payload FROM log ORDER BY seq',
+      );
+      const entries: LogEntry[] = [];
+      for (const r of rows) {
+        entries.push({ seq: r.seq, ts: r.ts, actor: r.actor, type: r.type, payload: JSON.parse(r.payload) } as LogEntry);
+      }
+      this.proj = new Projector(entries);
+    }
+    return this.proj;
+  }
+
+  private get entries(): readonly LogEntry[] {
+    return this.projector().entries;
+  }
+
+  private get head(): number {
+    return this.projector().cursor;
+  }
+
+  private links(): Map<string, Link> {
+    if (!this.linkCache) {
+      this.linkCache = new Map();
+      const rows = this.sql.exec<{
+        id: string;
+        role: string;
+        token_hash: string;
+        label: string;
+        delay_ms: number;
+        revoked: number;
+        created_at: number;
+      }>('SELECT * FROM links ORDER BY created_at, id');
+      for (const r of rows) {
+        this.linkCache.set(r.id, {
+          id: r.id,
+          role: r.role as Role,
+          tokenHash: r.token_hash,
+          label: r.label,
+          delayMs: r.delay_ms,
+          revoked: !!r.revoked,
+          createdAt: r.created_at,
+        });
+      }
+    }
+    return this.linkCache;
+  }
+
+  private claims(): Map<string, Claim> {
+    if (!this.claimCache) {
+      this.claimCache = new Map();
+      for (const r of this.sql.exec<{ matchup_id: string; link_id: string; since: number }>('SELECT * FROM claims')) {
+        this.claimCache.set(r.matchup_id, { linkId: r.link_id, since: r.since });
+      }
+    }
+    return this.claimCache;
+  }
+
+  private meta(key: string): string | null {
+    const row = this.sql.exec<{ value: string }>('SELECT value FROM meta WHERE key = ?', key).toArray()[0];
+    return row?.value ?? null;
+  }
+
+  private casterState(linkId: string): CasterState {
+    let cs = this.casterCache.get(linkId);
+    if (!cs) {
+      const row = this.sql.exec<{ json: string }>('SELECT json FROM caster_state WHERE link_id = ?', linkId).toArray()[0];
+      cs = row
+        ? { ...defaultCasterState(), ...(JSON.parse(row.json) as Partial<CasterState>) }
+        : defaultCasterState(this.links().get(linkId)?.delayMs ?? DEFAULT_CASTER_DELAY_MS);
+      this.casterCache.set(linkId, cs);
+    }
+    return cs;
+  }
+
+  private saveCasterState(linkId: string, cs: CasterState): void {
+    this.sql.exec(
+      'INSERT INTO caster_state (link_id, json) VALUES (?, ?) ON CONFLICT (link_id) DO UPDATE SET json = excluded.json',
+      linkId,
+      JSON.stringify(cs),
+    );
+    this.casterCache.set(linkId, cs);
+  }
+
+  // -------------------------------------------------------------------------
+  // Admin RPC (called by the worker after registry checks)
+
+  async init(req: InitRequest): Promise<{ linkId: string; token: string }> {
+    if (this.meta('eventId')) throw new Error('already_initialized');
+    const { link, token } = await this.newLink('organizer', 'Organizer', 0);
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec('INSERT INTO meta (key, value) VALUES (?, ?)', 'eventId', req.eventId);
+      this.sql.exec('INSERT INTO meta (key, value) VALUES (?, ?)', 'createdAt', String(this.now()));
+    });
+    const payload: { name: I18nText; mode: Mode; sandbox?: boolean } = { name: req.name, mode: req.mode };
+    if (req.sandbox) payload.sandbox = true;
+    this.commit([{ type: 'config.set', payload }], link.id);
+    return { linkId: link.id, token };
+  }
+
+  // -------------------------------------------------------------------------
+  // HTTP
+
+  override async fetch(request: Request): Promise<Response> {
+    try {
+      return await this.route(request);
+    } catch (e) {
+      if (e instanceof HttpError) return json(e.body, e.status);
+      console.error('EventRoom error', e);
+      return json({ error: 'internal_error' } satisfies ApiError, 500);
+    }
+  }
+
+  private async route(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+    const method = req.method;
+    const eventId = this.meta('eventId');
+    if (!eventId) fail(404, 'unknown_event');
+
+    if (path === '/ws') return this.acceptSocket(req);
+
+    const link = await this.authenticate(req);
+    const parts = path.split('/').filter(Boolean);
+
+    switch (`${method} ${parts[0] ?? ''}`) {
+      case 'GET me':
+        if (parts.length === 1) return json(this.me(link, eventId!));
+        break;
+      case 'GET log':
+        if (parts.length === 1) {
+          const view = this.viewFor(link, this.requestedApiDelay(link, url));
+          const after = url.searchParams.has('after') ? Number(url.searchParams.get('after')) : 0;
+          return json(this.logResponse(view, after));
+        }
+        break;
+      case 'GET snapshot':
+        if (parts.length === 1) return json(this.snapshot(this.viewFor(link, this.requestedApiDelay(link, url))));
+        break;
+      case 'POST events':
+        if (parts.length === 1) return json(this.append(link, await readJson(req)));
+        break;
+      case 'GET claims':
+        if (parts.length === 1) {
+          requireStaff(link);
+          return json({ claims: this.claimInfos() });
+        }
+        break;
+      case 'POST claims':
+        if (parts.length === 1) return json(this.claim(link, await readJson(req)));
+        break;
+      case 'DELETE claims':
+        if (parts.length === 2) return json(this.release(link, decodeURIComponent(parts[1]!)));
+        break;
+      case 'GET links':
+        if (parts.length === 1) {
+          requireRole(link, 'organizer');
+          return json({ links: [...this.links().values()].map(linkInfo) });
+        }
+        break;
+      case 'POST links':
+        requireRole(link, 'organizer');
+        if (parts.length === 1) return json(await this.createLink(await readJson(req)));
+        if (parts.length === 3 && parts[2] === 'revoke') return json(this.revokeLink(link, parts[1]!));
+        if (parts.length === 3 && parts[2] === 'reissue') return json(await this.reissueLink(parts[1]!));
+        break;
+      case 'GET caster':
+        requireRole(link, 'caster');
+        if (parts.length === 1) return json(this.casterResponse(link.id));
+        break;
+      case 'PATCH caster':
+        requireRole(link, 'caster');
+        if (parts.length === 1) return json(this.patchCaster(link, await readJson(req)));
+        break;
+      case 'POST caster':
+        requireRole(link, 'caster');
+        if (parts.length === 2 && parts[1] === 'step') return json(this.stepCaster(link, await readJson(req)));
+        break;
+    }
+    return fail(404, 'not_found');
+  }
+
+  private async linkByToken(token: string | null): Promise<Link | null> {
+    if (!token || !TOKEN_RE.test(token)) return null;
+    const hash = await sha256Hex(token);
+    for (const l of this.links().values()) if (l.tokenHash === hash) return l.revoked ? null : l;
+    return null;
+  }
+
+  private async authenticate(req: Request): Promise<Link> {
+    const link = await this.linkByToken(linkToken(req));
+    if (!link) fail(401, 'unauthorized');
+    return link!;
+  }
+
+  private me(link: Link, eventId: string): MeResponse {
+    return { eventId, linkId: link.id, role: link.role, label: link.label };
+  }
+
+  // -------------------------------------------------------------------------
+  // Readers
+
+  /** Delay for an api reader: the link minimum, or longer if requested. */
+  private requestedApiDelay(link: Link, url: URL): number {
+    if (link.role !== 'api') return 0;
+    const raw = url.searchParams.get('delay');
+    let req = 0;
+    if (raw !== null && raw !== '') {
+      req = Number(raw);
+      if (!Number.isInteger(req) || req < 0) fail(400, 'invalid_delay');
+    }
+    return Math.min(MAX_DELAY_MS, Math.max(link.delayMs, req));
+  }
+
+  /** What a reader may see now. `apiDelay` applies to the api role only. */
+  private viewFor(reader: { id: string; role: Role }, apiDelay: number): View {
+    const entries = this.entries;
+    const head = this.head;
+    if (isStaff(reader.role)) return { cursor: head };
+    const now = this.now();
+    if (reader.role === 'caster') {
+      const ci = effectiveCursor(this.casterState(reader.id), entries, now);
+      const cursor = Math.min(ci.cursor, head);
+      return { cursor, horizon: ci.horizon, ahead: cursor > ci.horizon };
+    }
+    const horizon = horizonSeq(entries, now, apiDelay);
+    return { cursor: horizon, horizon, ahead: false };
+  }
+
+  /** Entries with after < seq ≤ cursor (seqs are contiguous from 1). */
+  private slice(after: number, cursor: number): LogEntry[] {
+    return this.entries.slice(Math.max(0, after), Math.max(0, cursor)) as LogEntry[];
+  }
+
+  private logResponse(view: View, after: number): LogResponse {
+    const valid = Number.isInteger(after) && after >= 0 && after <= view.cursor;
+    const res: LogResponse = {
+      reset: !valid,
+      entries: valid ? this.slice(after, view.cursor) : this.slice(0, view.cursor),
+      cursor: view.cursor,
+    };
+    if (view.horizon !== undefined) {
+      res.horizon = view.horizon;
+      res.ahead = !!view.ahead;
+    }
+    res.serverNow = this.now();
+    return res;
+  }
+
+  private snapshot(view: View): SnapshotResponse {
+    let state: TournamentState;
+    if (view.cursor === this.head) state = this.projector().state;
+    else {
+      const cached = this.snapshots.get(view.cursor);
+      if (cached) state = cached;
+      else {
+        state = reduce(this.slice(0, view.cursor));
+        if (this.snapshots.size >= SNAPSHOT_CACHE) this.snapshots.delete(this.snapshots.keys().next().value!);
+        this.snapshots.set(view.cursor, state);
+      }
+    }
+    const res: SnapshotResponse = { state, cursor: view.cursor };
+    if (view.horizon !== undefined) res.ahead = !!view.ahead;
+    return res;
+  }
+
+  // -------------------------------------------------------------------------
+  // Append
+
+  private append(link: Link, body: unknown): { entries: LogEntry[] } {
+    if (!isStaff(link.role)) fail(403, 'forbidden');
+    const parsed = EventBatchSchema.safeParse(body);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const index = issue && issue.path[0] === 'events' && typeof issue.path[1] === 'number' ? issue.path[1] : undefined;
+      fail(400, 'invalid_event', {
+        ...(index !== undefined ? { index } : {}),
+        message: issue ? `${issue.path.join('.')}: ${issue.message}` : 'invalid batch',
+      });
+    }
+    const events = parsed.data!.events;
+    this.validateBatch(link, events);
+    const entries = this.commit(events, link.id);
+    this.pushAll();
+    return { entries };
+  }
+
+  /** Authorize and validate every event of a batch in order (all-or-nothing). Synchronous. */
+  private validateBatch(link: Link, events: EventInput[]): void {
+    const main = this.projector();
+    const claims = new Map([...this.claims()].map(([m, c]) => [m, c.linkId]));
+    let scratch: Projector | null = null;
+    let seq = main.cursor;
+    const ts = Math.max(this.now(), main.entries[main.entries.length - 1]?.ts ?? 0);
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i]!;
+      const proj: Projector = scratch ?? main;
+      const authErr = authorize(ev, { role: link.role, linkId: link.id, claims, lookup: (s) => proj.bySeq(s) });
+      if (authErr) fail(403, authErr, { index: i });
+      const err = validateAgainstState(proj, ev);
+      if (err) fail(422, err, { index: i });
+      if (i < events.length - 1) {
+        scratch ??= new Projector(main.entries);
+        scratch.append([{ seq: ++seq, ts, actor: link.id, ...ev } as LogEntry]);
+      }
+    }
+  }
+
+  /** Persist events (one transaction) and apply them to the projector. */
+  private commit(events: EventInput[], actor: string): LogEntry[] {
+    const proj = this.projector();
+    const last = proj.entries[proj.entries.length - 1];
+    const ts = Math.max(this.now(), last?.ts ?? 0);
+    let seq = last?.seq ?? 0;
+    const entries = events.map((ev) => ({ seq: ++seq, ts, actor, type: ev.type, payload: ev.payload }) as LogEntry);
+    this.ctx.storage.transactionSync(() => {
+      for (const e of entries) {
+        this.sql.exec(
+          'INSERT INTO log (seq, ts, actor, type, payload) VALUES (?, ?, ?, ?, ?)',
+          e.seq,
+          e.ts,
+          e.actor,
+          e.type,
+          JSON.stringify(e.payload),
+        );
+      }
+    });
+    proj.append(entries);
+    return entries;
+  }
+
+  // -------------------------------------------------------------------------
+  // Claims
+
+  private claimInfos(): ClaimInfo[] {
+    const links = this.links();
+    return [...this.claims()]
+      .map(([matchupId, c]) => ({ matchupId, linkId: c.linkId, label: links.get(c.linkId)?.label ?? '', since: c.since }))
+      .sort((a, b) => a.since - b.since || a.matchupId.localeCompare(b.matchupId));
+  }
+
+  private claim(link: Link, body: unknown): { claims: ClaimInfo[] } {
+    requireStaff(link);
+    const p = ClaimRequestSchema.safeParse(body);
+    if (!p.success) fail(400, 'invalid_request', { message: p.error!.issues[0]?.message });
+    const { matchupId, force } = p.data!;
+    if (!this.projector().state.matchups[matchupId]) fail(422, 'unknown_matchup');
+    const claims = this.claims();
+    const cur = claims.get(matchupId);
+    if (cur?.linkId === link.id) return { claims: this.claimInfos() };
+    if (cur && !(force && (link.role === 'organizer' || link.role === 'operator'))) fail(409, 'claimed');
+    const since = this.now();
+    this.sql.exec(
+      'INSERT INTO claims (matchup_id, link_id, since) VALUES (?, ?, ?) ON CONFLICT (matchup_id) DO UPDATE SET link_id = excluded.link_id, since = excluded.since',
+      matchupId,
+      link.id,
+      since,
+    );
+    claims.set(matchupId, { linkId: link.id, since });
+    this.broadcastClaims();
+    return { claims: this.claimInfos() };
+  }
+
+  private release(link: Link, matchupId: string): { claims: ClaimInfo[] } {
+    requireStaff(link);
+    const claims = this.claims();
+    const cur = claims.get(matchupId);
+    if (cur) {
+      if (cur.linkId !== link.id && link.role !== 'organizer' && link.role !== 'operator') fail(403, 'forbidden');
+      this.sql.exec('DELETE FROM claims WHERE matchup_id = ?', matchupId);
+      claims.delete(matchupId);
+      this.broadcastClaims();
+    }
+    return { claims: this.claimInfos() };
+  }
+
+  private broadcastClaims(): void {
+    const msg: WsServerMessage = { type: 'claims', claims: this.claimInfos() };
+    for (const { ws, att } of this.sockets()) if (att.authed && isStaff(att.role)) send(ws, msg);
+  }
+
+  // -------------------------------------------------------------------------
+  // Links
+
+  private async newLink(role: Role, label: string, delayMs: number): Promise<{ link: Link; token: string }> {
+    const token = randomHex(32);
+    const link: Link = {
+      id: randomHex(6),
+      role,
+      tokenHash: await sha256Hex(token),
+      label,
+      delayMs,
+      revoked: false,
+      createdAt: this.now(),
+    };
+    this.sql.exec(
+      'INSERT INTO links (id, role, token_hash, label, delay_ms, revoked, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
+      link.id,
+      link.role,
+      link.tokenHash,
+      link.label,
+      link.delayMs,
+      link.createdAt,
+    );
+    this.links().set(link.id, link);
+    return { link, token };
+  }
+
+  private async createLink(body: unknown): Promise<CreateLinkResponse> {
+    const p = CreateLinkSchema.safeParse(body);
+    if (!p.success) fail(400, 'invalid_request', { message: p.error!.issues[0]?.message });
+    const { role, label, delayMs } = p.data!;
+    const delayed = role === 'caster' || role === 'api';
+    const { link, token } = await this.newLink(role, label, delayed ? (delayMs ?? DEFAULT_CASTER_DELAY_MS) : 0);
+    if (role === 'caster') this.saveCasterState(link.id, defaultCasterState(link.delayMs));
+    return { link: linkInfo(link), token };
+  }
+
+  private revokeLink(actor: Link, linkId: string): { link: LinkInfo } {
+    const link = this.links().get(linkId);
+    if (!link) return fail(404, 'unknown_link');
+    if (link.id === actor.id) fail(409, 'cannot_revoke_self');
+    if (!link.revoked) {
+      link.revoked = true;
+      this.sql.exec('UPDATE links SET revoked = 1 WHERE id = ?', linkId);
+      this.dropClaimsOf(linkId);
+      this.closeLinkSockets(linkId, 'revoked');
+    }
+    return { link: linkInfo(link) };
+  }
+
+  /** New token for the same link id. The old token stops working; a revoked link is re-enabled. */
+  private async reissueLink(linkId: string): Promise<CreateLinkResponse> {
+    const link = this.links().get(linkId);
+    if (!link) return fail(404, 'unknown_link');
+    const token = randomHex(32);
+    link.tokenHash = await sha256Hex(token);
+    link.revoked = false;
+    this.sql.exec('UPDATE links SET token_hash = ?, revoked = 0 WHERE id = ?', link.tokenHash, linkId);
+    this.closeLinkSockets(linkId, 'reissued');
+    return { link: linkInfo(link), token };
+  }
+
+  private dropClaimsOf(linkId: string): void {
+    const claims = this.claims();
+    let changed = false;
+    for (const [m, c] of claims) {
+      if (c.linkId === linkId) {
+        claims.delete(m);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.sql.exec('DELETE FROM claims WHERE link_id = ?', linkId);
+      this.broadcastClaims();
+    }
+  }
+
+  private closeLinkSockets(linkId: string, reason: string): void {
+    for (const { ws, att } of this.sockets()) {
+      if (att.authed && att.linkId === linkId) {
+        send(ws, { type: 'error', error: reason });
+        try {
+          ws.close(4001, reason);
+        } catch {
+          // already closed
+        }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Caster
+
+  private casterResponse(linkId: string): CasterResponse {
+    const state = this.casterState(linkId);
+    const view = this.viewFor({ id: linkId, role: 'caster' }, 0);
+    return { state, serverNow: this.now(), cursor: view.cursor, horizon: view.horizon ?? 0, ahead: !!view.ahead };
+  }
+
+  /**
+   * Confirmation is required when the change could reveal entries early:
+   * lowering the delay, or moving the hold cursor forward beyond the delay horizon.
+   * Checks use the requested (unclamped) cursor so the answer never depends on
+   * unreleased entries.
+   */
+  private patchCaster(link: Link, body: unknown): CasterResponse {
+    const p = CasterPatchSchema.safeParse(body);
+    if (!p.success) fail(400, 'invalid_request', { message: p.error!.issues[0]?.message });
+    const { patch, confirm } = p.data!;
+    const now = this.now();
+    const cur = this.casterState(link.id);
+    const before = effectiveCursor(cur, this.entries, now);
+    const next: CasterState = { ...cur };
+    for (const [k, v] of Object.entries(patch)) if (v !== undefined) (next as unknown as Record<string, unknown>)[k] = v;
+    if (patch.mode === 'hold' && cur.mode !== 'hold' && patch.holdCursor === undefined) {
+      next.holdCursor = Math.min(before.cursor, this.head);
+    }
+    const nextHorizon = horizonSeq(this.entries, now, next.delayMs);
+    const lowering = next.delayMs < cur.delayMs;
+    const advancingPast =
+      next.mode === 'hold' && next.holdCursor > nextHorizon && next.holdCursor > Math.min(before.cursor, this.head);
+    if ((lowering || advancingPast) && !confirm) fail(409, 'confirm_required');
+    next.holdCursor = Math.min(next.holdCursor, this.head);
+    this.saveCasterState(link.id, next);
+    this.pushToLink(link.id);
+    this.scheduleAlarm();
+    return this.casterResponse(link.id);
+  }
+
+  private stepCaster(link: Link, body: unknown): CasterResponse {
+    const p = CasterStepSchema.safeParse(body ?? {});
+    if (!p.success) fail(400, 'invalid_request', { message: p.error!.issues[0]?.message });
+    const count = p.data!.count ?? 1;
+    const cur = this.casterState(link.id);
+    const before = effectiveCursor(cur, this.entries, this.now());
+    const base = Math.min(before.cursor, this.head);
+    const target = count === 'all' ? Number.POSITIVE_INFINITY : base + count;
+    if ((count === 'all' || target > before.horizon) && !p.data!.confirm) fail(409, 'confirm_required');
+    this.saveCasterState(link.id, { ...cur, mode: 'hold', holdCursor: Math.min(target, this.head) });
+    this.pushToLink(link.id);
+    this.scheduleAlarm();
+    return this.casterResponse(link.id);
+  }
+
+  // -------------------------------------------------------------------------
+  // WebSockets (hibernation API)
+
+  private acceptSocket(req: Request): Response {
+    if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') fail(426, 'upgrade_required');
+    const pair = new WebSocketPair();
+    const server = pair[1];
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ authed: false, deadline: this.now() + WS_AUTH_TIMEOUT_MS } satisfies Attachment);
+    this.scheduleAlarm();
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (typeof message !== 'string' || message.length > 8192) {
+      send(ws, { type: 'error', error: 'invalid_message' });
+      return;
+    }
+    let msg: { type?: unknown; token?: unknown; after?: unknown };
+    try {
+      msg = JSON.parse(message);
+    } catch {
+      send(ws, { type: 'error', error: 'invalid_message' });
+      return;
+    }
+    if (msg?.type === 'ping') return send(ws, { type: 'pong' });
+    if (msg?.type !== 'auth') return send(ws, { type: 'error', error: 'invalid_message' });
+
+    const att = ws.deserializeAttachment() as Attachment | null;
+    if (att?.authed) return send(ws, { type: 'error', error: 'already_authenticated' });
+    const link = await this.linkByToken(typeof msg.token === 'string' ? msg.token : null);
+    const eventId = this.meta('eventId');
+    if (!link || !eventId) {
+      send(ws, { type: 'error', error: 'unauthorized' });
+      try {
+        ws.close(4001, 'unauthorized');
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    const after = typeof msg.after === 'number' ? msg.after : 0;
+    const authed: AuthedAttachment = {
+      authed: true,
+      linkId: link.id,
+      role: link.role,
+      sent: 0,
+      hz: 0,
+      delayMs: link.role === 'api' ? link.delayMs : 0,
+    };
+    send(ws, { type: 'welcome', me: this.me(link, eventId), serverNow: this.now() });
+    const view = this.viewForAtt(authed);
+    sendLog(ws, this.logResponse(view, after));
+    authed.sent = view.cursor;
+    authed.hz = view.horizon ?? view.cursor;
+    ws.serializeAttachment(authed);
+    if (isStaff(link.role)) send(ws, { type: 'claims', claims: this.claimInfos() });
+    if (link.role === 'caster') send(ws, { type: 'caster', ...this.casterResponse(link.id) });
+    this.scheduleAlarm();
+  }
+
+  override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    try {
+      ws.close(code === 1005 || code === 1006 ? 1000 : code, reason);
+    } catch {
+      // already closed
+    }
+    this.scheduleAlarm();
+  }
+
+  override async webSocketError(ws: WebSocket): Promise<void> {
+    try {
+      ws.close(1011, 'error');
+    } catch {
+      // ignore
+    }
+  }
+
+  override async alarm(): Promise<void> {
+    const now = this.now();
+    for (const { ws, att } of this.sockets()) {
+      if (!att.authed) {
+        if (att.deadline <= now) {
+          send(ws, { type: 'error', error: 'auth_timeout' });
+          try {
+            ws.close(4000, 'auth_timeout');
+          } catch {
+            // ignore
+          }
+        }
+      } else if (!isStaff(att.role)) this.pushTo(ws, att);
+    }
+    this.scheduleAlarm();
+  }
+
+  private sockets(): { ws: WebSocket; att: Attachment }[] {
+    const out: { ws: WebSocket; att: Attachment }[] = [];
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      const att = ws.deserializeAttachment() as Attachment | null;
+      if (att) out.push({ ws, att });
+    }
+    return out;
+  }
+
+  private viewForAtt(att: AuthedAttachment): View {
+    return this.viewFor({ id: att.linkId, role: att.role }, att.delayMs);
+  }
+
+  /** Send whatever changed for this socket since the last push. */
+  private pushTo(ws: WebSocket, att: AuthedAttachment): void {
+    const view = this.viewForAtt(att);
+    const hz = view.horizon ?? view.cursor;
+    if (view.cursor === att.sent && hz === att.hz) return;
+    sendLog(ws, this.logResponse(view, att.sent));
+    att.sent = view.cursor;
+    att.hz = hz;
+    ws.serializeAttachment(att);
+  }
+
+  /** After an append: push to every authenticated socket whose view changed, then reschedule. */
+  private pushAll(): void {
+    for (const { ws, att } of this.sockets()) if (att.authed) this.pushTo(ws, att);
+    this.scheduleAlarm();
+  }
+
+  /** After a caster change: send the caster state and the matching log delta to all of the link's sockets. */
+  private pushToLink(linkId: string): void {
+    const caster = this.casterResponse(linkId);
+    for (const { ws, att } of this.sockets()) {
+      if (!att.authed || att.linkId !== linkId) continue;
+      send(ws, { type: 'caster', ...caster });
+      this.pushTo(ws, att);
+    }
+  }
+
+  /** Alarm at the earliest moment a delayed socket's horizon moves or an auth deadline passes. */
+  private scheduleAlarm(): void {
+    let next = Number.POSITIVE_INFINITY;
+    const entries = this.entries;
+    for (const { att } of this.sockets()) {
+      if (!att.authed) next = Math.min(next, att.deadline);
+      else if (!isStaff(att.role)) {
+        const delay = att.role === 'caster' ? this.casterState(att.linkId).delayMs : att.delayMs;
+        const t = nextReleaseAt(entries, att.hz, delay);
+        if (t !== null) next = Math.min(next, t);
+      }
+    }
+    // The alarm API uses the wall clock; translate from the (possibly offset) server clock.
+    if (Number.isFinite(next)) void this.ctx.storage.setAlarm(next - this.clockOffsetMs);
+    else void this.ctx.storage.deleteAlarm();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+
+function requireRole(link: Link, role: Role): void {
+  if (link.role !== role) fail(403, 'forbidden');
+}
+
+function requireStaff(link: Link): void {
+  if (!isStaff(link.role)) fail(403, 'forbidden');
+}
+
+function linkInfo(l: Link): LinkInfo {
+  return { id: l.id, role: l.role, label: l.label, delayMs: l.delayMs, revoked: l.revoked, createdAt: l.createdAt };
+}
+
+async function readJson(req: Request): Promise<unknown> {
+  const len = Number(req.headers.get('Content-Length') ?? 0);
+  if (len > MAX_BODY_BYTES) fail(413, 'payload_too_large');
+  const text = await req.text();
+  if (text.length > MAX_BODY_BYTES) fail(413, 'payload_too_large');
+  try {
+    return JSON.parse(text);
+  } catch {
+    return fail(400, 'invalid_json');
+  }
+}
+
+function send(ws: WebSocket, msg: WsServerMessage): void {
+  try {
+    ws.send(JSON.stringify(msg));
+  } catch {
+    // socket gone
+  }
+}
+
+/** Send a log response, split into chunks of WS_CHUNK entries. */
+function sendLog(ws: WebSocket, res: LogResponse): void {
+  const { entries } = res;
+  if (entries.length <= WS_CHUNK) return send(ws, { type: 'log', ...res });
+  for (let i = 0; i < entries.length; i += WS_CHUNK) {
+    const chunk = entries.slice(i, i + WS_CHUNK);
+    const last = i + WS_CHUNK >= entries.length;
+    send(ws, {
+      type: 'log',
+      ...res,
+      reset: i === 0 ? res.reset : false,
+      entries: chunk,
+      cursor: last ? res.cursor : chunk[chunk.length - 1]!.seq,
+    });
+  }
+}
