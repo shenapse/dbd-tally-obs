@@ -20,6 +20,8 @@
     "bindings": [{ "name": "EVENT_ROOM", "class_name": "EventRoom" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["EventRoom"] }],
+  // Hourly: purge expired rehearsal (sandbox) events.
+  "triggers": { "crons": ["17 * * * *"] },
   "d1_databases": [
     {
       "binding": "REGISTRY",

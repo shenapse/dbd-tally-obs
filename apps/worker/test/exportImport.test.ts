@@ -1,0 +1,173 @@
+import { SELF } from 'cloudflare:test';
+import { describe, expect, it } from 'vitest';
+import { EXPORT_FORMAT, type CreateEventResponse, type ExportFile } from '@dto/core';
+import { ADMIN_KEY, M, ORIGIN, client, createEvent, createLink, inc, ref, req, setupMatchup } from './helpers';
+
+async function richSource() {
+  const ev = await createEvent();
+  await setupMatchup(ev.eventId, ev.organizer.token);
+  const org = client(ev.eventId, ev.organizer.token);
+  const inp = await createLink(ev.eventId, ev.organizer.token, 'inputter');
+  const cas = await createLink(ev.eventId, ev.organizer.token, 'caster', 20_000);
+  const i = client(ev.eventId, inp.token);
+  expect((await i.post('/claims', { matchupId: M })).status).toBe(200);
+  await i.append({ type: 'half.setKiller', payload: { ref: ref(), killer: 'a' } }, inc(2), inc(1));
+  const wrong = (await i.append(inc(1))).body.entries[0].seq;
+  const undo = (await i.append({ type: 'revoke', payload: { seq: wrong } })).body.entries[0].seq;
+  await i.append({ type: 'revoke', payload: { seq: undo } }); // redo
+  await i.append(inc(1, 'hookStages'), { type: 'matchup.setLive', payload: { matchupId: M, live: { game: 0, half: 1 } } });
+  await org.append(
+    { type: 'game.declareWinner', payload: { matchupId: M, game: 0, winner: 'a' } },
+    { type: 'matchup.declareWinner', payload: { matchupId: M, winner: 'a' } },
+  );
+  await org.post(`/links/${inp.link.id}/revoke`);
+  return { ...ev, org, inp, cas };
+}
+
+async function exportOf(eventId: string, token: string) {
+  const res = await SELF.fetch(`${ORIGIN}/api/e/${eventId}/export`, { headers: { Authorization: `Bearer ${token}` } });
+  return { res, body: (await res.json()) as ExportFile };
+}
+
+const importFile = (json: unknown, token = ADMIN_KEY) => req<CreateEventResponse & { error?: string }>('/api/admin/import', { method: 'POST', token, json });
+
+describe('export', () => {
+  it('exports metadata, links without secrets and the full log', async () => {
+    const src = await richSource();
+    const { res, body } = await exportOf(src.eventId, src.organizer.token);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Disposition')).toBe(`attachment; filename="${src.eventId}.json"`);
+    expect(body.format).toBe(EXPORT_FORMAT);
+    expect(body.event).toEqual({ id: src.eventId, name: { primary: 'Test Cup' }, mode: '1v4', sandbox: false });
+    expect(body.links.map((l) => l.id).sort()).toEqual([src.organizer.linkId, src.inp.link.id, src.cas.link.id].sort());
+    expect(body.links.find((l) => l.id === src.inp.link.id)!.revoked).toBe(true);
+    const text = JSON.stringify(body);
+    expect(text).not.toContain(src.organizer.token);
+    expect(text).not.toMatch(/token_?hash/i);
+    const log = (await src.org.get('/log')).body;
+    expect(body.entries).toEqual(log.entries);
+    expect(body.entries.some((e) => 'undoneBy' in e)).toBe(false);
+
+    expect((await client(src.eventId, src.cas.token).get('/export')).status).toBe(403);
+  });
+});
+
+describe('import', () => {
+  it('round-trips: same head state, links revoked, reissue works', async () => {
+    const src = await richSource();
+    const { body: file } = await exportOf(src.eventId, src.organizer.token);
+    const srcSnap = (await src.org.get('/snapshot')).body;
+
+    const r = await importFile({ file });
+    expect(r.status).toBe(201);
+    const { eventId, organizer } = r.body;
+    expect(eventId).not.toBe(src.eventId);
+    expect(file.links.map((l) => l.id)).not.toContain(organizer.linkId);
+
+    const imp = client(eventId, organizer.token);
+    const snap = (await imp.get('/snapshot')).body;
+    expect(snap.cursor).toBe(srcSnap.cursor);
+    expect(snap.state).toEqual(srcSnap.state);
+    expect((await imp.get('/log')).body.entries).toEqual(file.entries);
+
+    const links = (await imp.get('/links')).body.links as { id: string; revoked: boolean; role: string; label: string; delayMs: number }[];
+    for (const l of file.links) {
+      expect(links).toContainEqual(expect.objectContaining({ id: l.id, role: l.role, label: l.label, delayMs: l.delayMs, revoked: true }));
+    }
+    expect(links).toContainEqual(expect.objectContaining({ id: organizer.linkId, role: 'organizer', revoked: false }));
+    // Old tokens are not valid on the imported event.
+    expect((await client(eventId, src.cas.token).get('/me')).status).toBe(401);
+    expect((await client(eventId, src.organizer.token).get('/me')).status).toBe(401);
+
+    const ri = await imp.post(`/links/${src.cas.link.id}/reissue`);
+    expect(ri.status).toBe(200);
+    expect(ri.body.link).toMatchObject({ id: src.cas.link.id, revoked: false, delayMs: 20_000 });
+    const me = await client(eventId, ri.body.token).get('/me');
+    expect(me.status).toBe(200);
+    expect(me.body).toMatchObject({ linkId: src.cas.link.id, role: 'caster' });
+
+    // History labels resolve for imported actors.
+    const actors = (await imp.get('/actors')).body.actors;
+    expect(actors).toContainEqual({ linkId: src.inp.link.id, role: 'inputter', label: 'inputter link' });
+
+    const list = await req('/api/admin/events', { token: ADMIN_KEY });
+    expect(list.body.events).toContainEqual(
+      expect.objectContaining({ id: eventId, name: 'Test Cup', mode: '1v4', sandbox: false, expiresAt: null }),
+    );
+
+    // The imported event keeps working.
+    expect((await imp.append(inc(-1))).status).toBe(200);
+  });
+
+  it('imports as a sandbox that expires', async () => {
+    const { eventId, organizer } = await createEvent('1v1');
+    const { body: file } = await exportOf(eventId, organizer.token);
+    const r = await importFile({ file, sandbox: true, ttlHours: 3 });
+    expect(r.status).toBe(201);
+    const state = (await client(r.body.eventId, r.body.organizer.token).get('/snapshot')).body.state;
+    expect(state.config.sandbox).toBe(true);
+    expect(state.config.mode).toBe('1v1');
+    const list = await req('/api/admin/events', { token: ADMIN_KEY });
+    const row = list.body.events.find((e: { id: string }) => e.id === r.body.eventId);
+    expect(row).toMatchObject({ sandbox: true, sandboxOf: null });
+    expect(row.expiresAt).toBeGreaterThan(Date.now() + 2.9 * 3_600_000);
+    expect(row.expiresAt).toBeLessThanOrEqual(Date.now() + 3 * 3_600_000);
+  });
+
+  it('requires ADMIN_KEY and rejects bad files', async () => {
+    const src = await richSource();
+    const { body: file } = await exportOf(src.eventId, src.organizer.token);
+
+    expect((await importFile({ file }, src.organizer.token)).status).toBe(401);
+    expect((await req('/api/admin/import', { method: 'POST', json: { file } })).status).toBe(401);
+
+    const raw = await req('/api/admin/import', { method: 'POST', token: ADMIN_KEY, body: '{nope' });
+    expect(raw.status).toBe(400);
+    expect(raw.body.error).toBe('invalid_json');
+
+    const badFormat = await importFile({ file: { ...file, format: 'other@1' } });
+    expect(badFormat.status).toBe(400);
+    expect(badFormat.body.error).toBe('invalid_file');
+
+    const gap = await importFile({ file: { ...file, entries: file.entries.filter((e) => e.seq !== 3) } });
+    expect(gap.status).toBe(422);
+    expect(gap.body.error).toBe('non_contiguous_seq');
+
+    // An entry that was never valid at its position: metric.inc before the matchup exists.
+    const entries = structuredClone(file.entries);
+    const incAt = entries.findIndex((e) => e.type === 'metric.inc');
+    const matchupAt = entries.findIndex((e) => e.type === 'matchup.upsert');
+    const [moved] = entries.splice(incAt, 1);
+    entries.splice(matchupAt, 0, moved!);
+    entries.forEach((e, i) => {
+      e.seq = i + 1;
+      e.ts = file.entries[i]!.ts;
+    });
+    const invalid = await importFile({ file: { ...file, entries } });
+    expect(invalid.status).toBe(422);
+    expect(invalid.body).toEqual({ error: 'unknown_half', index: matchupAt });
+
+    const dupLinks = await importFile({ file: { ...file, links: [file.links[0], file.links[0]] } });
+    expect(dupLinks.status).toBe(422);
+    expect(dupLinks.body.error).toBe('duplicate_link');
+
+    expect((await importFile({ file: { ...file, entries: [] } })).status).toBe(422);
+  });
+});
+
+describe('openapi', () => {
+  it('serves an OpenAPI 3.1 document without auth', async () => {
+    const res = await SELF.fetch(`${ORIGIN}/api/openapi.json`, { headers: { Origin: 'https://elsewhere.example' } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    const doc = (await res.json()) as any;
+    expect(doc.openapi).toBe('3.1.0');
+    for (const p of ['me', 'log', 'snapshot', 'ws']) expect(doc.paths).toHaveProperty(`/api/e/{eventId}/${p}`);
+    expect(doc.components.securitySchemes.linkToken).toMatchObject({ type: 'http', scheme: 'bearer' });
+    expect(doc.components.schemas.EventInput.oneOf ?? doc.components.schemas.EventInput.anyOf).toBeInstanceOf(Array);
+    expect(JSON.stringify(doc.components.schemas.LogEntry)).toContain('seq');
+    // Every local $ref resolves.
+    const refs = [...JSON.stringify(doc).matchAll(/"\$ref":"#\/components\/schemas\/([^"]+)"/g)].map((m) => m[1]!);
+    for (const r of refs) expect(doc.components.schemas).toHaveProperty(r);
+  });
+});

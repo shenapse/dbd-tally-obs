@@ -1,0 +1,350 @@
+// Hand-written OpenAPI 3.1 description of the read API for external collaborators (api-role keys),
+// served at GET /api/openapi.json. Event payload schemas are generated from the core zod schemas.
+
+import { DEFAULT_CASTER_DELAY_MS, EventInputSchema, LogEntrySchema, MAX_DELAY_MS, ROLES } from '@dto/core';
+import { z } from 'zod';
+import { WS_CHUNK as WS_CHUNK_ENTRIES } from './eventRoom';
+
+type Json = Record<string, unknown>;
+
+/** JSON Schema (draft 2020-12, as used by OpenAPI 3.1) of a zod schema, or a loose fallback. */
+function jsonSchema(schema: z.ZodType, fallback: Json): Json {
+  try {
+    const { $schema: _ignored, ...rest } = z.toJSONSchema(schema, { unrepresentable: 'any', io: 'output' }) as Json;
+    return rest;
+  } catch {
+    return fallback;
+  }
+}
+
+const errorResponse = (description: string) => ({
+  description,
+  content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' } } },
+});
+
+const eventIdParam = {
+  name: 'eventId',
+  in: 'path',
+  required: true,
+  description: 'Event id (32 lowercase hex characters).',
+  schema: { type: 'string', pattern: '^[a-f0-9]{32}$' },
+};
+
+const delayParam = {
+  name: 'delay',
+  in: 'query',
+  required: false,
+  description:
+    'api keys only: requested delay in ms. It can only lengthen the key\'s minimum delay; a smaller value is ' +
+    `raised to the minimum. Capped at ${MAX_DELAY_MS} ms. Ignored for staff links.`,
+  schema: { type: 'integer', minimum: 0 },
+};
+
+const commonErrors = {
+  '401': errorResponse('Missing, malformed, revoked or unknown token (`unauthorized`).'),
+  '404': errorResponse('Unknown event (`unknown_event`) or route (`not_found`).'),
+  '410': errorResponse('The event was a rehearsal (sandbox) copy and has expired (`expired`).'),
+};
+
+const staffOp = (summary: string, method = 'get') => ({
+  [method]: {
+    tags: ['staff (internal)'],
+    summary,
+    description: 'Used by the web app. Not intended for external consumers; may change without notice.',
+    security: [{ linkToken: [] }],
+    parameters: [eventIdParam],
+    responses: { '200': { description: 'OK' }, ...commonErrors, '403': errorResponse('Role not allowed (`forbidden`).') },
+  },
+});
+
+let cached: Json | null = null;
+
+export function openApiDocument(): Json {
+  if (cached) return cached;
+  const entry = jsonSchema(LogEntrySchema, { type: 'object' });
+  const input = jsonSchema(EventInputSchema, { type: 'object' });
+
+  cached = {
+    openapi: '3.1.0',
+    info: {
+      title: 'dbd-tally-obs read API',
+      version: '1',
+      description: [
+        'Read-only access to a Dead by Daylight tournament event: its append-only event log and the',
+        'tournament state reduced from it. Each event is independent; ask the organizer for an **API key**',
+        '(a link token with role `api`).',
+        '',
+        '## Authentication',
+        'Send the key as `Authorization: Bearer <token>` (64 lowercase hex chars). Tokens can be revoked or',
+        'reissued by the organizer at any time; a revoked token gets `401 unauthorized`.',
+        '',
+        '## Delay',
+        'Every API key has a **minimum delay** set by the organizer (default ' +
+          `${DEFAULT_CASTER_DELAY_MS} ms). Responses never contain log entries whose server timestamp \`ts\` is newer`,
+        'than `now − delay`. `?delay=<ms>` may only make the delay **longer**, never shorter. The delayed view',
+        'is always a prefix of the log: `cursor` is the last visible `seq`.',
+        '',
+        'Mistakes undone within your delay window are pre-hidden: such entries carry `undoneBy` (the seq of',
+        'the revoke that undid them). Treat an entry with `undoneBy` as inactive while your cursor is below',
+        '`undoneBy`; once that revoke is visible the normal revoke rules apply (so a later redo still works).',
+        '',
+        '## Event log',
+        'Entries are `{seq, ts, actor, type, payload}`. `seq` starts at 1 and is contiguous; `seq` and `ts`',
+        '(server ms) are both monotonic. `actor` is an opaque link id. A `revoke {seq}` entry disables its target;',
+        'revoking a revoke re-enables the original (redo). Reduce the log in order to get the state (the',
+        'reference reducer is `reduce()` in `packages/core`), or just fetch `/snapshot`.',
+        '',
+        '## Incremental fetch',
+        'Call `/log?after=<your cursor>` and append the returned entries. When `reset` is true, the response',
+        'holds the full visible log and replaces everything you hold (e.g. `after` was beyond what you may see,',
+        'or your delay changed).',
+        '',
+        '## Errors',
+        'Errors are JSON `{error, message?, index?}` with a stable machine-readable `error` code, e.g.',
+        '`unauthorized` (401), `forbidden` (403), `unknown_event` / `not_found` (404), `expired` (410),',
+        '`invalid_delay` (400).',
+        '',
+        '## CORS',
+        'GET requests on `/api/e/*` and this document are allowed from any origin.',
+      ].join('\n'),
+    },
+    servers: [{ url: '/', description: 'This instance' }],
+    tags: [
+      { name: 'read', description: 'Read API for api keys (and any other link).' },
+      { name: 'staff (internal)', description: 'Endpoints used by the web app; listed for reference only.' },
+    ],
+    security: [{ linkToken: [] }],
+    paths: {
+      '/api/e/{eventId}/me': {
+        get: {
+          tags: ['read'],
+          summary: 'Who am I',
+          parameters: [eventIdParam],
+          responses: {
+            '200': {
+              description: 'The link this token belongs to.',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/MeResponse' } } },
+            },
+            ...commonErrors,
+          },
+        },
+      },
+      '/api/e/{eventId}/log': {
+        get: {
+          tags: ['read'],
+          summary: 'Event log (incremental)',
+          description: 'Entries with `after < seq ≤ cursor`, where `cursor` is the last seq visible after the delay.',
+          parameters: [
+            eventIdParam,
+            {
+              name: 'after',
+              in: 'query',
+              required: false,
+              description: 'Your current cursor (default 0 = from the start).',
+              schema: { type: 'integer', minimum: 0 },
+            },
+            delayParam,
+          ],
+          responses: {
+            '200': {
+              description: 'Log slice.',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/LogResponse' } } },
+            },
+            '400': errorResponse('Invalid `delay` (`invalid_delay`).'),
+            ...commonErrors,
+          },
+        },
+      },
+      '/api/e/{eventId}/snapshot': {
+        get: {
+          tags: ['read'],
+          summary: 'Reduced tournament state at your cursor',
+          parameters: [eventIdParam, delayParam],
+          responses: {
+            '200': {
+              description: 'State after applying every visible entry.',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/SnapshotResponse' } } },
+            },
+            '400': errorResponse('Invalid `delay` (`invalid_delay`).'),
+            ...commonErrors,
+          },
+        },
+      },
+      '/api/e/{eventId}/ws': {
+        get: {
+          tags: ['read'],
+          summary: 'WebSocket stream',
+          description: [
+            'Upgrade with `Upgrade: websocket`. Browsers cannot set headers on WebSockets, so this endpoint takes',
+            'no Authorization header: authenticate with the **first message** within 10 s:',
+            '',
+            '```json',
+            '{"type":"auth","token":"<token>","after":0}',
+            '```',
+            '',
+            '`after` is your current cursor (as for `/log`). Server messages (JSON text frames):',
+            '',
+            '- `{"type":"welcome","me":MeResponse,"serverNow":ms}`',
+            '- `{"type":"log", ...LogResponse}`: initial catch-up, then a push whenever entries cross your delay',
+            `  horizon. Large catch-ups are split into chunks of ${WS_CHUNK_ENTRIES} entries (only the first may have`,
+            '  `reset: true`; each chunk\'s `cursor` is its last seq).',
+            '- `{"type":"error","error":code}`: e.g. `unauthorized`, `auth_timeout`, `revoked`, `reissued`, `expired`;',
+            '  the socket is then closed (4000 auth timeout, 4001 unauthorized/revoked/reissued, 4010 expired).',
+            '- `{"type":"pong"}` in reply to `{"type":"ping"}` (send one every ~30 s to keep proxies happy).',
+            '',
+            'For api keys the socket uses the key\'s minimum delay.',
+          ].join('\n'),
+          security: [],
+          parameters: [eventIdParam],
+          responses: {
+            '101': { description: 'Switching protocols.' },
+            '426': errorResponse('Not a WebSocket upgrade (`upgrade_required`).'),
+            '404': commonErrors['404'],
+            '410': commonErrors['410'],
+          },
+        },
+      },
+      '/api/e/{eventId}/events': {
+        post: {
+          ...staffOp('Append events (staff)').get,
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['events'],
+                  properties: { events: { type: 'array', items: { $ref: '#/components/schemas/EventInput' } } },
+                },
+              },
+            },
+          },
+        },
+      },
+      '/api/e/{eventId}/claims': staffOp('Matchup input claims (staff)'),
+      '/api/e/{eventId}/actors': staffOp('Link id → role/label for history (staff)'),
+      '/api/e/{eventId}/links': staffOp('Role links (organizer)'),
+      '/api/e/{eventId}/caster': staffOp('Caster control state (caster)'),
+      '/api/e/{eventId}/export': staffOp('Export the event as JSON (organizer)'),
+      '/api/e/{eventId}/rehearsal': staffOp('Create a rehearsal (sandbox) copy (organizer)', 'post'),
+    },
+    components: {
+      securitySchemes: {
+        linkToken: {
+          type: 'http',
+          scheme: 'bearer',
+          description: `A link token (64 hex chars). Roles: ${ROLES.join(', ')}. External consumers use role \`api\`.`,
+        },
+      },
+      schemas: {
+        ApiError: {
+          type: 'object',
+          required: ['error'],
+          properties: {
+            error: { type: 'string', description: 'Machine-readable error code.' },
+            message: { type: 'string' },
+            index: { type: 'integer', description: 'Index of the failing item in a batch.' },
+          },
+        },
+        MeResponse: {
+          type: 'object',
+          required: ['eventId', 'linkId', 'role', 'label'],
+          properties: {
+            eventId: { type: 'string' },
+            linkId: { type: 'string' },
+            role: { type: 'string', enum: [...ROLES] },
+            label: { type: 'string' },
+          },
+        },
+        EventInput: input,
+        LogEntry: {
+          allOf: [
+            entry,
+            {
+              type: 'object',
+              properties: {
+                undoneBy: {
+                  type: 'integer',
+                  description:
+                    'Delayed readers only: the seq of the revoke that undid this entry within the reader\'s delay window.',
+                },
+              },
+            },
+          ],
+        },
+        LogResponse: {
+          type: 'object',
+          required: ['reset', 'entries', 'cursor'],
+          properties: {
+            reset: { type: 'boolean', description: 'True: `entries` replace everything the client holds.' },
+            entries: { type: 'array', items: { $ref: '#/components/schemas/LogEntry' } },
+            cursor: { type: 'integer', description: 'Last seq visible to this reader.' },
+            horizon: { type: 'integer', description: 'Seq allowed by the delay alone (delayed readers).' },
+            ahead: { type: 'boolean', description: 'Always false for api keys.' },
+            serverNow: { type: 'integer', description: 'Server clock (ms) when the response was produced.' },
+          },
+        },
+        SnapshotResponse: {
+          type: 'object',
+          required: ['state', 'cursor'],
+          properties: {
+            state: { $ref: '#/components/schemas/TournamentState' },
+            cursor: { type: 'integer' },
+            ahead: { type: 'boolean' },
+          },
+        },
+        I18nText: {
+          type: 'object',
+          required: ['primary'],
+          properties: { primary: { type: 'string' }, en: { type: 'string' }, ja: { type: 'string' } },
+          description: 'Display text; pick `en`/`ja`, falling back to `primary`.',
+        },
+        TournamentState: {
+          type: 'object',
+          description:
+            'The state reduced from the visible log (TypeScript type `TournamentState` in packages/core/src/types.ts). ' +
+            'The tool never decides winners: `declaredWinner` fields and `results` are staff declarations.',
+          required: ['config', 'teams', 'stages', 'groups', 'matchups', 'results', 'cursor', 'cursorTs'],
+          properties: {
+            config: {
+              type: 'object',
+              description:
+                'Event config: `name` (I18nText), `mode` (`1v4`|`1v1`), `customMetrics`, `defaultBestOf`, `theme`, `sandbox` (rehearsal copy).',
+            },
+            teams: {
+              type: 'object',
+              additionalProperties: { type: 'object' },
+              description: 'Team id → `{id, name, short, color, logoUrl?, players?}`.',
+            },
+            stages: {
+              type: 'object',
+              additionalProperties: { type: 'object' },
+              description: 'Stage id → `{id, kind: groups|single_elim|double_elim|custom, label, order, bestOf}`.',
+            },
+            groups: {
+              type: 'object',
+              additionalProperties: { type: 'object' },
+              description: 'Group id → `{id, stageId, label, order, teamIds}`.',
+            },
+            matchups: {
+              type: 'object',
+              additionalProperties: { type: 'object' },
+              description:
+                'Matchup id → `{id, stageId, groupId?, context?, round?, order?, scheduledAt?, bestOf, slotA, slotB, overrides, ' +
+                'games: [{map, halves: [{killer: a|b|null, values: {metricId: number}, timers: {metricId: startTs}}, …], declaredWinner}], ' +
+                'declaredWinner, live}`. Slots are `{kind:"team",teamId}` or `{kind:"from",matchupId,take:"winner"|"loser"}`; ' +
+                'a running timer\'s value is `values[id] + (cursorTs-or-now − timers[id])`.',
+            },
+            results: {
+              type: 'object',
+              additionalProperties: { type: 'object' },
+              description: 'Group id (or stage id) → declared `{ranks?, advancers?}` (team ids).',
+            },
+            cursor: { type: 'integer', description: 'Seq of the last applied entry.' },
+            cursorTs: { type: 'integer', description: 'ts (ms) of the last applied entry.' },
+          },
+        },
+      },
+    },
+  };
+  return cached;
+}

@@ -2,7 +2,10 @@ import { DurableObject } from 'cloudflare:workers';
 import { z } from 'zod';
 import {
   DEFAULT_CASTER_DELAY_MS,
+  EXPORT_FORMAT,
   EventBatchSchema,
+  EventInputSchema,
+  ImportRequestSchema,
   MAX_DELAY_MS,
   Projector,
   ROLES,
@@ -10,6 +13,7 @@ import {
   TOKEN_RE,
   annotateUndone,
   authorize,
+  checkExportLog,
   defaultCasterState,
   effectiveCursor,
   horizonSeq,
@@ -19,12 +23,14 @@ import {
   reduce,
   revokeIndex,
   validateAgainstState,
+  type ActorsResponse,
   type ApiError,
   type CasterResponse,
   type CasterState,
   type ClaimInfo,
   type CreateLinkResponse,
   type EventInput,
+  type ExportFile,
   type I18nText,
   type LinkInfo,
   type LogEntry,
@@ -90,6 +96,36 @@ export interface InitRequest {
   sandbox?: boolean;
 }
 
+/** Result of an RPC call from the worker: either a value or an HTTP error to relay. */
+export type RpcResult<T> = { ok: true; value: T } | { ok: false; status: number; body: ApiError };
+
+/** What a rehearsal copy needs from its source event. */
+export interface CopySource {
+  state: TournamentState;
+  links: LinkInfo[];
+}
+
+/** Initialise a new room from a list of events (rehearsal copies). */
+export interface SeedRequest {
+  eventId: string;
+  /** Appended as the room's log, authored by the new organizer link. */
+  events: EventInput[];
+  /** Extra links to create with fresh tokens. */
+  links: { role: Role; label: string; delayMs: number }[];
+}
+export interface SeedResult {
+  organizer: { linkId: string; token: string };
+  links: CreateLinkResponse[];
+}
+
+export interface ImportResult {
+  organizer: { linkId: string; token: string };
+  name: I18nText;
+  mode: Mode;
+  sandbox: boolean;
+  ttlHours?: number;
+}
+
 class HttpError extends Error {
   constructor(
     readonly status: number,
@@ -143,7 +179,7 @@ const CasterStepSchema = z.object({
 /** Unauthenticated sockets must authenticate within this window. */
 export const WS_AUTH_TIMEOUT_MS = 10_000;
 /** Max log entries per WebSocket message. */
-const WS_CHUNK = 500;
+export const WS_CHUNK = 500;
 const MAX_BODY_BYTES = 1_000_000;
 const SNAPSHOT_CACHE = 8;
 
@@ -165,6 +201,8 @@ export class EventRoom extends DurableObject<Env> {
 
   /** Test hook: added to the wall clock. */
   clockOffsetMs = 0;
+  /** Storage was wiped by `purge()`; this instance must not touch SQL any more. */
+  private purged = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -283,15 +321,186 @@ export class EventRoom extends DurableObject<Env> {
 
   async init(req: InitRequest): Promise<{ linkId: string; token: string }> {
     if (this.meta('eventId')) throw new Error('already_initialized');
-    const { link, token } = await this.newLink('organizer', 'Organizer', 0);
+    const { link, token } = await this.makeLink('organizer', 'Organizer', 0);
     this.ctx.storage.transactionSync(() => {
-      this.sql.exec('INSERT INTO meta (key, value) VALUES (?, ?)', 'eventId', req.eventId);
-      this.sql.exec('INSERT INTO meta (key, value) VALUES (?, ?)', 'createdAt', String(this.now()));
+      this.storeLink(link);
+      this.writeMeta(req.eventId);
     });
     const payload: { name: I18nText; mode: Mode; sandbox?: boolean } = { name: req.name, mode: req.mode };
     if (req.sandbox) payload.sandbox = true;
     this.commit([{ type: 'config.set', payload }], link.id);
     return { linkId: link.id, token };
+  }
+
+  /** Source data for a rehearsal copy. Organizer only. */
+  async copySource(token: string | null): Promise<RpcResult<CopySource>> {
+    return this.rpc(async () => {
+      this.assertLive();
+      const link = await this.linkByToken(token);
+      if (!link) fail(401, 'unauthorized');
+      requireRole(link!, 'organizer');
+      return { state: this.projector().state, links: [...this.links().values()].map(linkInfo) };
+    });
+  }
+
+  /**
+   * Initialise an empty room from a list of events (no size limit, validated like a normal batch
+   * by the new organizer link), plus extra links with fresh tokens.
+   */
+  async initSeeded(req: SeedRequest): Promise<RpcResult<SeedResult>> {
+    return this.rpc(async () => {
+      if (this.purged || this.meta('eventId')) fail(409, 'already_initialized');
+      const events: EventInput[] = [];
+      for (let i = 0; i < req.events.length; i++) {
+        const p = EventInputSchema.safeParse(req.events[i]);
+        if (!p.success) fail(422, 'invalid_event', { index: i, message: p.error!.issues[0]?.message });
+        events.push(p.data!);
+      }
+      const org = await this.makeLink('organizer', 'Organizer', 0);
+      if (events.length) this.validateBatch(org.link, events);
+      const extra = await Promise.all(req.links.map((l) => this.makeLink(l.role, l.label, l.delayMs)));
+      this.ctx.storage.transactionSync(() => {
+        for (const l of [org, ...extra]) this.storeLink(l.link);
+        for (const { link } of extra) {
+          if (link.role === 'caster') this.saveCasterState(link.id, defaultCasterState(link.delayMs));
+        }
+        this.writeMeta(req.eventId);
+      });
+      if (events.length) this.commit(events, org.link.id);
+      return {
+        organizer: { linkId: org.link.id, token: org.token },
+        links: extra.map(({ link, token }) => ({ link: linkInfo(link), token })),
+      };
+    });
+  }
+
+  /**
+   * Initialise an empty room from an export file (an `ImportRequest` JSON body, streamed so it may
+   * exceed the RPC message limit). The log is replayed and validated, then stored unchanged.
+   */
+  async importEvent(eventId: string, body: ReadableStream<Uint8Array>, maxBytes: number): Promise<RpcResult<ImportResult>> {
+    return this.rpc(async () => {
+      if (this.purged || this.meta('eventId')) fail(409, 'already_initialized');
+      const text = await readStreamText(body, maxBytes);
+      let raw: unknown;
+      try {
+        raw = JSON.parse(text);
+      } catch {
+        fail(400, 'invalid_json');
+      }
+      const p = ImportRequestSchema.safeParse(raw);
+      if (!p.success) {
+        const issue = p.error.issues[0];
+        fail(400, 'invalid_file', { message: issue ? `${issue.path.join('.')}: ${issue.message}` : 'invalid file' });
+      }
+      const { file, sandbox = false, ttlHours } = p.data!;
+      const entries = file.entries as LogEntry[];
+      if (!entries.length) fail(422, 'empty_log');
+      const structural = checkExportLog(entries);
+      if (structural) fail(422, structural);
+
+      // Replay: every entry must have been valid against the state before it.
+      const proj = new Projector();
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i]!;
+        if (e.type === 'revoke') {
+          if (!proj.bySeq(e.payload.seq)) fail(422, 'unknown_entry', { index: i });
+        } else {
+          const err = validateAgainstState(proj, e);
+          if (err) fail(422, err, { index: i });
+        }
+        proj.append([e]);
+      }
+
+      // Exported links come back revoked (no usable token); the organizer may reissue them.
+      const ids = new Set<string>();
+      const imported: Link[] = [];
+      for (const l of file.links) {
+        if (!idSchema.safeParse(l.id).success) fail(422, 'invalid_link');
+        if (ids.has(l.id)) fail(422, 'duplicate_link');
+        ids.add(l.id);
+        imported.push({
+          id: l.id,
+          role: l.role,
+          label: l.label,
+          delayMs: Math.min(l.delayMs, MAX_DELAY_MS),
+          revoked: true,
+          createdAt: l.createdAt,
+          tokenHash: `imported:${randomHex(16)}`,
+        });
+      }
+      let org = await this.makeLink('organizer', 'Organizer', 0);
+      while (ids.has(org.link.id)) org = await this.makeLink('organizer', 'Organizer', 0);
+
+      this.ctx.storage.transactionSync(() => {
+        for (const l of [...imported, org.link]) this.storeLink(l);
+        this.writeMeta(eventId);
+        for (const e of entries) {
+          this.sql.exec(
+            'INSERT INTO log (seq, ts, actor, type, payload) VALUES (?, ?, ?, ?, ?)',
+            e.seq,
+            e.ts,
+            e.actor,
+            e.type,
+            JSON.stringify(e.payload),
+          );
+        }
+      });
+      this.proj = proj;
+      // Keep the config flag in line with the registry (the web shows a REHEARSAL banner from it).
+      if (proj.state.config.sandbox !== sandbox) {
+        this.commit([{ type: 'config.set', payload: { sandbox } }], org.link.id);
+      }
+      return {
+        organizer: { linkId: org.link.id, token: org.token },
+        name: file.event.name,
+        mode: file.event.mode,
+        sandbox,
+        ...(ttlHours !== undefined ? { ttlHours } : {}),
+      };
+    });
+  }
+
+  /** Expired sandbox: close every socket and wipe all storage (log, links, alarm). */
+  async purge(): Promise<void> {
+    if (this.purged) return;
+    this.purged = true;
+    for (const ws of this.ctx.getWebSockets()) {
+      send(ws, { type: 'error', error: 'expired' });
+      try {
+        ws.close(4010, 'expired');
+      } catch {
+        // already closed
+      }
+    }
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.proj = null;
+    this.linkCache = null;
+    this.claimCache = null;
+    this.casterCache.clear();
+    this.snapshots.clear();
+    this.revIdx = null;
+  }
+
+  private async rpc<T>(fn: () => Promise<T>): Promise<RpcResult<T>> {
+    try {
+      return { ok: true, value: await fn() };
+    } catch (e) {
+      if (e instanceof HttpError) return { ok: false, status: e.status, body: e.body };
+      throw e;
+    }
+  }
+
+  private assertLive(): void {
+    if (this.purged) fail(410, 'expired');
+    if (!this.meta('eventId')) fail(404, 'unknown_event');
+  }
+
+  /** Marks the room initialised. Call inside a transaction with the rest of the initial data. */
+  private writeMeta(eventId: string): void {
+    this.sql.exec('INSERT INTO meta (key, value) VALUES (?, ?)', 'eventId', eventId);
+    this.sql.exec('INSERT INTO meta (key, value) VALUES (?, ?)', 'createdAt', String(this.now()));
   }
 
   // -------------------------------------------------------------------------
@@ -311,8 +520,8 @@ export class EventRoom extends DurableObject<Env> {
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
     const method = req.method;
+    this.assertLive();
     const eventId = this.meta('eventId');
-    if (!eventId) fail(404, 'unknown_event');
 
     if (path === '/ws') return this.acceptSocket(req);
 
@@ -335,6 +544,19 @@ export class EventRoom extends DurableObject<Env> {
         break;
       case 'POST events':
         if (parts.length === 1) return json(this.append(link, await readJson(req)));
+        break;
+      case 'GET actors':
+        if (parts.length === 1) {
+          requireStaff(link);
+          const actors = [...this.links().values()].map((l) => ({ linkId: l.id, role: l.role, label: l.label }));
+          return json({ actors } satisfies ActorsResponse);
+        }
+        break;
+      case 'GET export':
+        if (parts.length === 1) {
+          requireRole(link, 'organizer');
+          return this.exportResponse(eventId!);
+        }
         break;
       case 'GET claims':
         if (parts.length === 1) {
@@ -595,7 +817,8 @@ export class EventRoom extends DurableObject<Env> {
   // -------------------------------------------------------------------------
   // Links
 
-  private async newLink(role: Role, label: string, delayMs: number): Promise<{ link: Link; token: string }> {
+  /** A new link with a fresh token (not stored yet). */
+  private async makeLink(role: Role, label: string, delayMs: number): Promise<{ link: Link; token: string }> {
     const token = randomHex(32);
     const link: Link = {
       id: randomHex(6),
@@ -606,17 +829,27 @@ export class EventRoom extends DurableObject<Env> {
       revoked: false,
       createdAt: this.now(),
     };
+    return { link, token };
+  }
+
+  private storeLink(link: Link): void {
     this.sql.exec(
-      'INSERT INTO links (id, role, token_hash, label, delay_ms, revoked, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
+      'INSERT INTO links (id, role, token_hash, label, delay_ms, revoked, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       link.id,
       link.role,
       link.tokenHash,
       link.label,
       link.delayMs,
+      link.revoked ? 1 : 0,
       link.createdAt,
     );
     this.links().set(link.id, link);
-    return { link, token };
+  }
+
+  private async newLink(role: Role, label: string, delayMs: number): Promise<{ link: Link; token: string }> {
+    const made = await this.makeLink(role, label, delayMs);
+    this.storeLink(made.link);
+    return made;
   }
 
   private async createLink(body: unknown): Promise<CreateLinkResponse> {
@@ -680,6 +913,26 @@ export class EventRoom extends DurableObject<Env> {
         }
       }
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // Export
+
+  private exportResponse(eventId: string): Response {
+    const { config } = this.projector().state;
+    const file: ExportFile = {
+      format: EXPORT_FORMAT,
+      exportedAt: this.now(),
+      event: { id: eventId, name: config.name, mode: config.mode, sandbox: !!config.sandbox },
+      links: [...this.links().values()].map(linkInfo),
+      entries: this.entries as LogEntry[],
+    };
+    return new Response(JSON.stringify(file), {
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${eventId}.json"`,
+      },
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -751,6 +1004,7 @@ export class EventRoom extends DurableObject<Env> {
   }
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (this.purged) return;
     if (typeof message !== 'string' || message.length > 8192) {
       send(ws, { type: 'error', error: 'invalid_message' });
       return;
@@ -816,6 +1070,7 @@ export class EventRoom extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
+    if (this.purged) return;
     const now = this.now();
     for (const { ws, att } of this.sockets()) {
       if (!att.authed) {
@@ -876,6 +1131,7 @@ export class EventRoom extends DurableObject<Env> {
 
   /** Alarm at the earliest moment a delayed socket's horizon moves or an auth deadline passes. */
   private scheduleAlarm(): void {
+    if (this.purged) return;
     let next = Number.POSITIVE_INFINITY;
     const entries = this.entries;
     for (const { att } of this.sockets()) {
@@ -917,6 +1173,25 @@ async function readJson(req: Request): Promise<unknown> {
   } catch {
     return fail(400, 'invalid_json');
   }
+}
+
+/** Read a byte stream as UTF-8 text, failing with 413 beyond `maxBytes`. */
+async function readStreamText(body: ReadableStream<Uint8Array>, maxBytes: number): Promise<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let out = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => {});
+      fail(413, 'payload_too_large');
+    }
+    out += decoder.decode(value, { stream: true });
+  }
+  return out + decoder.decode();
 }
 
 function send(ws: WebSocket, msg: WsServerMessage): void {
