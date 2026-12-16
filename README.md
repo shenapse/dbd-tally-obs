@@ -27,9 +27,9 @@ npm test           # core + worker tests
 npm run typecheck
 ```
 
-Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an event. The D1 registry table creates itself on first use, so local dev needs no migration step.
+Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an event. The D1 registry table creates itself on first use, so local dev needs no migration step. Creating an event gives you the organizer link. From the organizer page you create the other links: operator, inputter, caster (each caster link also gets an OBS overlay URL), and API.
 
-`NO_CF=1 npm run dev` runs Vite alone and proxies `/api` to a separately started `npm -w @dto/worker run dev` (wrangler on :8787). Creating an event gives you the organizer link. From the organizer page you create the other links: operator, inputter, caster (each caster link also gets an OBS overlay URL), and API.
+`NO_CF=1 npm run dev` runs Vite alone and proxies `/api` to a separately started `npm -w @dto/worker run dev` (wrangler on :8787).
 
 ## Concepts
 
