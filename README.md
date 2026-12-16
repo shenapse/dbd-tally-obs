@@ -31,6 +31,12 @@ Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an e
 
 `NO_CF=1 npm run dev` runs Vite alone and proxies `/api` to a separately started `npm -w @dto/worker run dev` (wrangler on :8787).
 
+## Rehearsal, export and import
+
+- **Rehearsal copy** (organizer → Settings): copies the event's structure (teams, stages, groups, matchups, settings) into a new sandbox event without any results. It can optionally recreate all staff/caster/API links with fresh tokens. Sandbox events show a REHEARSAL banner (a small tag on overlays) and are deleted automatically after their TTL (default 72 h, hourly cron).
+- **Export** (organizer → Settings): downloads the full event log as JSON.
+- **Import** (`/admin`): creates a new event from an export, replaying the log exactly. Imported links start revoked; reissue them in Links to get working URLs.
+
 ## Concepts
 
 | Term | Meaning |
@@ -43,7 +49,7 @@ Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an e
 
 ## API
 
-See `packages/core/src/api.ts` for the full contract. External read-only consumers use an API key link token:
+Interactive docs: `/docs/api` (rendered from `/api/openapi.json`). See `packages/core/src/api.ts` for the full contract. External read-only consumers use an API key link token:
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" https://<host>/api/e/<eventId>/snapshot

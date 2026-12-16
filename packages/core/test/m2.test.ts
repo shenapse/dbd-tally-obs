@@ -77,3 +77,13 @@ describe('checkExportLog', () => {
     expect(checkExportLog([e(1, 1, { type: 'revoke', payload: { seq: 1 } })])).toBe('invalid_revoke');
   });
 });
+
+describe('sortedMatchups with double elim', () => {
+  it('lists upper, then lower, then grand final', async () => {
+    const { sortedMatchups } = await import('../src');
+    const ms = doubleElim(['t1', 't2', 't3', 't4'], { stageId: 's', bestOf: 1, grandFinalReset: true });
+    const p = project([...base, ...ms.map((m) => ({ type: 'matchup.upsert', payload: m }) as EventInput)]);
+    const parts = sortedMatchups(p.state, 's').map((m) => m.id.replace(/^s-/, '')[0]);
+    expect(parts.join('')).toMatch(/^u+l+g+$/);
+  });
+});

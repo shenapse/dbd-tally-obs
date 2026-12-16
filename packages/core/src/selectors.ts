@@ -1,3 +1,4 @@
+import { parseDoubleElimId } from './generators/doubleElim';
 import { metricsFor } from './metrics';
 import type { AB, Half, I18nText, Lang, Matchup, MetricDef, TournamentState } from './types';
 
@@ -69,6 +70,13 @@ export function matchupContext(state: TournamentState, m: Matchup, lang: Lang): 
   return text(state.stages[m.stageId]?.label, lang);
 }
 
+const DE_PART_ORDER = { upper: 0, lower: 1, grandFinal: 2, reset: 3 } as const;
+/** Within a double-elim stage: upper bracket, then lower, then grand final(s). 0 for other matchups. */
+const bracketPart = (m: Matchup) => {
+  const p = parseDoubleElimId(m.id);
+  return p ? DE_PART_ORDER[p.part] : 0;
+};
+
 export function sortedMatchups(state: TournamentState, stageId?: string): Matchup[] {
   const stageOrder = (id: string) => state.stages[id]?.order ?? 0;
   return Object.values(state.matchups)
@@ -76,6 +84,7 @@ export function sortedMatchups(state: TournamentState, stageId?: string): Matchu
     .sort(
       (x, y) =>
         stageOrder(x.stageId) - stageOrder(y.stageId) ||
+        bracketPart(x) - bracketPart(y) ||
         (x.round ?? 0) - (y.round ?? 0) ||
         (x.order ?? 0) - (y.order ?? 0) ||
         x.id.localeCompare(y.id),
