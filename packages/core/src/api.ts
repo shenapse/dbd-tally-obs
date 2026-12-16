@@ -23,9 +23,18 @@
 //   PATCH  /api/e/:id/caster             CasterPatchRequest → CasterResponse    (caster) 409 confirm_required
 //   POST   /api/e/:id/caster/step        CasterStepRequest → CasterResponse     (caster) 409 confirm_required
 //   GET    /api/e/:id/ws                 WebSocket upgrade
+//   GET    /api/e/:id/actors             → ActorsResponse                       (staff)  link id → label/role for history
+//   GET    /api/e/:id/export             → ExportFile                           (organizer)
+//   POST   /api/e/:id/rehearsal          RehearsalRequest → RehearsalResponse   (organizer)  sandbox copy of the structure
+//   POST   /api/admin/import             Bearer ADMIN_KEY  ImportRequest → CreateEventResponse
+//   GET    /api/openapi.json             OpenAPI 3.1 description of the public API (no auth)
+//
+// Sandbox (rehearsal) events expire: after `expiresAt` they answer 410 `expired` and are purged
+// by a scheduled job.
 
+import { z } from 'zod';
 import type { CasterState } from './delay';
-import type { EventInput, LogEntry } from './schema';
+import { EventInputSchema, I18nTextSchema, type EventInput, type LogEntry } from './schema';
 import type { I18nText, Mode, Role, TournamentState } from './types';
 
 export interface ApiError {
@@ -41,6 +50,10 @@ export interface RegistryEntry {
   mode: Mode;
   sandbox: boolean;
   createdAt: number;
+  /** Source event of a rehearsal copy. */
+  sandboxOf?: string | null;
+  /** ms epoch after which a sandbox event is gone. */
+  expiresAt?: number | null;
 }
 
 export interface CreateEventRequest {
@@ -167,3 +180,105 @@ export function overlayUrl(origin: string, eventId: string, casterToken: string)
 
 export const EVENT_ID_RE = /^[a-f0-9]{32}$/;
 export const TOKEN_RE = /^[a-f0-9]{64}$/;
+
+// ---- Actors (history labels) ----
+export interface ActorInfo {
+  linkId: string;
+  role: Role;
+  label: string;
+}
+export interface ActorsResponse {
+  actors: ActorInfo[];
+}
+
+// ---- Rehearsal (sandbox copy) ----
+export const REHEARSAL_DEFAULT_TTL_HOURS = 72;
+export const REHEARSAL_MAX_TTL_HOURS = 24 * 30;
+export interface RehearsalRequest {
+  /** Defaults to the source name prefixed with "[Rehearsal]". */
+  name?: I18nText;
+  /** Recreate the source's non-revoked links (same roles, labels, delays) with fresh tokens. */
+  copyLinks?: boolean;
+  /** Also copy operator slot overrides. */
+  includeOverrides?: boolean;
+  ttlHours?: number;
+}
+export interface RehearsalResponse {
+  eventId: string;
+  expiresAt: number;
+  organizer: { linkId: string; token: string };
+  /** Present when copyLinks: tokens are shown only once. */
+  links: CreateLinkResponse[];
+}
+export const RehearsalRequestSchema = z.object({
+  name: I18nTextSchema.optional(),
+  copyLinks: z.boolean().optional(),
+  includeOverrides: z.boolean().optional(),
+  ttlHours: z.number().int().min(1).max(REHEARSAL_MAX_TTL_HOURS).optional(),
+});
+
+// ---- Export / import ----
+export const EXPORT_FORMAT = 'dbd-tally-obs/export@1';
+export const EXPORT_MAX_ENTRIES = 200_000;
+
+export const LogEntrySchema = z.intersection(
+  EventInputSchema,
+  z.object({ seq: z.number().int().min(1), ts: z.number().int().min(0), actor: z.string().max(64) }),
+);
+
+export const ExportFileSchema = z.object({
+  format: z.literal(EXPORT_FORMAT),
+  exportedAt: z.number().int(),
+  event: z.object({
+    id: z.string().max(64),
+    name: I18nTextSchema,
+    mode: z.enum(['1v4', '1v1']),
+    sandbox: z.boolean(),
+  }),
+  /** Link metadata only; never tokens or hashes. */
+  links: z
+    .array(
+      z.object({
+        id: z.string().max(64),
+        role: z.enum(['organizer', 'operator', 'inputter', 'caster', 'api']),
+        label: z.string().max(200),
+        delayMs: z.number().int().min(0),
+        revoked: z.boolean(),
+        createdAt: z.number().int(),
+      }),
+    )
+    .max(1000),
+  entries: z.array(LogEntrySchema).max(EXPORT_MAX_ENTRIES),
+});
+export type ExportFile = z.infer<typeof ExportFileSchema>;
+
+/**
+ * Importing creates a new event with a new id that replays the exported log unchanged
+ * (seq/ts/actor kept, so history and timers stay exact). Exported links are recreated as
+ * revoked records (labels kept for history); a fresh organizer link is returned, and the
+ * organizer can reissue any imported link to activate it.
+ */
+export interface ImportRequest {
+  file: ExportFile;
+  /** Import as a sandbox event (expires like a rehearsal copy). */
+  sandbox?: boolean;
+  ttlHours?: number;
+}
+export const ImportRequestSchema = z.object({
+  file: ExportFileSchema,
+  sandbox: z.boolean().optional(),
+  ttlHours: z.number().int().min(1).max(REHEARSAL_MAX_TTL_HOURS).optional(),
+});
+
+/** Structural checks for an import beyond the schema: contiguous seqs from 1, monotonic ts. Returns an error code or null. */
+export function checkExportLog(entries: readonly LogEntry[]): string | null {
+  let prevTs = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i]!;
+    if (e.seq !== i + 1) return 'non_contiguous_seq';
+    if (e.ts < prevTs) return 'non_monotonic_ts';
+    prevTs = e.ts;
+    if (e.type === 'revoke' && e.payload.seq >= e.seq) return 'invalid_revoke';
+  }
+  return null;
+}

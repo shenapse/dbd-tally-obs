@@ -78,6 +78,12 @@ export function validateAgainstState(proj: Projector, ev: EventInput): string | 
     case 'game.setMap':
     case 'game.declareWinner':
       return s.matchups[ev.payload.matchupId]?.games[ev.payload.game] ? null : 'unknown_game';
+    case 'matchup.setLive': {
+      const m = s.matchups[ev.payload.matchupId];
+      if (!m) return 'unknown_matchup';
+      if (ev.payload.live && !m.games[ev.payload.live.game]) return 'unknown_game';
+      return null;
+    }
     case 'matchup.declareWinner':
       return s.matchups[ev.payload.matchupId] ? null : 'unknown_matchup';
     case 'stage.declareResults': {

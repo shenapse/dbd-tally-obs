@@ -128,6 +128,13 @@ export const EventInputSchema = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('matchup.declareWinner'), payload: z.object({ matchupId: id, winner: ab.nullable() }) }),
   z.object({
+    type: z.literal('matchup.setLive'),
+    payload: z.object({
+      matchupId: id,
+      live: z.object({ game: z.number().int().min(0).max(8), half: z.union([z.literal(0), z.literal(1)]) }).nullable(),
+    }),
+  }),
+  z.object({
     type: z.literal('stage.declareResults'),
     payload: z.object({
       stageId: id,

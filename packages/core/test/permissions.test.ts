@@ -38,6 +38,7 @@ const SAMPLES: Record<Exclude<EventType, 'revoke'>, EventInput> = {
   'game.setMap': { type: 'game.setMap', payload: { matchupId: 'm1', game: 0, map: 'x' } },
   'game.declareWinner': { type: 'game.declareWinner', payload: { matchupId: 'm1', game: 0, winner: 'a' } },
   'matchup.declareWinner': { type: 'matchup.declareWinner', payload: { matchupId: 'm1', winner: 'a' } },
+  'matchup.setLive': { type: 'matchup.setLive', payload: { matchupId: 'm1', live: { game: 0, half: 1 } } },
   'stage.declareResults': { type: 'stage.declareResults', payload: { stageId: 's1', ranks: [] } },
 };
 const TYPES = Object.keys(SAMPLES) as Exclude<EventType, 'revoke'>[];
@@ -53,7 +54,7 @@ const ctx = (role: Role, claims: [string, string][] = [['m1', 'me']]): AuthConte
 describe('type sets', () => {
   it('input, config and declaration sets are as documented', () => {
     expect([...INPUT_TYPES].sort()).toEqual(
-      ['half.setKiller', 'metric.inc', 'metric.set', 'timer.start', 'timer.stop', 'game.setMap', 'game.declareWinner'].sort(),
+      ['half.setKiller', 'metric.inc', 'metric.set', 'timer.start', 'timer.stop', 'game.setMap', 'game.declareWinner', 'matchup.setLive'].sort(),
     );
     expect([...DECLARATION_TYPES].sort()).toEqual(['game.declareWinner', 'matchup.declareWinner', 'stage.declareResults'].sort());
     for (const t of CONFIG_TYPES) expect(INPUT_TYPES.has(t)).toBe(false);
@@ -168,6 +169,7 @@ describe('eventMatchupId / underlyingType', () => {
       'game.setMap': 'm1',
       'game.declareWinner': 'm1',
       'matchup.declareWinner': 'm1',
+      'matchup.setLive': 'm1',
     };
     for (const t of TYPES) expect(eventMatchupId(SAMPLES[t]), t).toBe(expected[t] ?? null);
   });

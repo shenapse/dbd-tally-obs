@@ -111,6 +111,8 @@ export interface Matchup extends MatchupConfig {
   overrides: { a?: string | null; b?: string | null };
   games: Game[];
   declaredWinner: AB | null;
+  /** The half being played now, as marked by input staff (null = not marked). */
+  live: { game: number; half: 0 | 1 } | null;
 }
 
 export interface StageResult {

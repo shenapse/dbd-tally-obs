@@ -133,6 +133,19 @@ export function groupStandings(state: TournamentState, groupId: string): Standin
   return list;
 }
 
+/**
+ * The game and half to show as "now": the live marker set by input staff if present; otherwise the
+ * first game without a declared winner (else the last game), and its second half once that has data.
+ */
+export function currentGameHalf(m: Matchup): { game: number; half: 0 | 1; marked: boolean } {
+  if (m.live && m.games[m.live.game]) return { ...m.live, marked: true };
+  const i = m.games.findIndex((g) => g.declaredWinner === null);
+  const game = i >= 0 ? i : Math.max(0, m.games.length - 1);
+  const h = m.games[game]?.halves[1];
+  const half: 0 | 1 = h && (Object.keys(h.values).length > 0 || Object.keys(h.timers).length > 0) ? 1 : 0;
+  return { game, half, marked: false };
+}
+
 /** Matchups that look in progress: some data entered and no declared winner. */
 export function isInProgress(m: Matchup): boolean {
   if (m.declaredWinner) return false;

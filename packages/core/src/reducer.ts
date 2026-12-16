@@ -95,6 +95,7 @@ export function applyEvent(state: TournamentState, ev: EventInput, ts: number): 
         overrides: prev?.overrides ?? {},
         games,
         declaredWinner: prev?.declaredWinner ?? null,
+        live: prev?.live && prev.live.game < cfg.bestOf ? prev.live : null,
       };
       state.matchups[cfg.id] = next;
       return;
@@ -153,6 +154,11 @@ export function applyEvent(state: TournamentState, ev: EventInput, ts: number): 
     case 'game.declareWinner': {
       const g = state.matchups[ev.payload.matchupId]?.games[ev.payload.game];
       if (g) g.declaredWinner = ev.payload.winner;
+      return;
+    }
+    case 'matchup.setLive': {
+      const m = state.matchups[ev.payload.matchupId];
+      if (m) m.live = ev.payload.live && ev.payload.live.game < m.games.length ? { ...ev.payload.live } : null;
       return;
     }
     case 'matchup.declareWinner': {
