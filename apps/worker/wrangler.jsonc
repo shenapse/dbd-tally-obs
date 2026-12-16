@@ -39,9 +39,8 @@
     {
       "binding": "REGISTRY",
       "database_name": "dbd-tally-obs-registry",
-      // Placeholder for local dev/tests. Replace with the real id from
-      // `cf d1 create dbd-tally-obs-registry` (or `wrangler d1 create`) before deploying.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      // Production registry (created with `cf d1 create`). Local dev and tests use local state.
+      "database_id": "c7291f9f-8cd0-4bbd-85a2-9b549b2a49aa",
       "migrations_dir": "migrations"
     }
   ]

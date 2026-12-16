@@ -12,7 +12,11 @@ const useCf = process.env.NO_CF !== '1' && existsSync(workerConfig);
 const apiTarget = process.env.API_TARGET ?? 'http://localhost:8787';
 
 export default defineConfig({
-  plugins: [react(), ...(useCf ? [cloudflare({ configPath: '../worker/wrangler.jsonc' })] : [])],
+  plugins: [
+    react(),
+    ...(useCf ? [cloudflare({ configPath: '../worker/wrangler.jsonc' })] : []),
+    cloudflare()
+  ],
   server: useCf ? {} : { proxy: { '/api': { target: apiTarget, ws: true, changeOrigin: true } } },
   preview: useCf ? {} : { proxy: { '/api': { target: apiTarget, ws: true, changeOrigin: true } } },
 });

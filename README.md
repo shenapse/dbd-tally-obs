@@ -76,11 +76,19 @@ curl -H "Authorization: Bearer $TOKEN" "https://<host>/api/e/<eventId>/log?after
 
 Responses never include entries newer than the key's minimum delay.
 
-## Deploy (not yet exercised)
+## Deploy
 
-1. Create the registry database: `npx wrangler d1 create dbd-tally-obs-registry`. Put its id in `apps/worker/wrangler.jsonc`, replacing the placeholder `database_id`.
-2. Set the admin secret: `npx wrangler secret put ADMIN_KEY` (run from `apps/worker`).
-3. In `apps/worker/wrangler.jsonc`, make sure the `ratelimits` `namespace_id` values are unique within your Cloudflare account.
-4. Build and deploy: `npm run build`, then `npx wrangler deploy` from `apps/web`. The build writes a deployable config to `apps/web/dist/dbd_tally_obs/`.
+Deployed instance: `https://dbd-tally-obs.shena47.workers.dev` (registry D1 `dbd-tally-obs-registry`).
 
-The global `cf` CLI (v0.15) could not run this workspace locally (`cf dev`), so local dev uses wrangler through the Vite plugin. `cf deploy` is untested.
+```sh
+npx wrangler login          # once
+npm run deploy              # build, strip local .dev.vars, deploy the Worker + assets
+```
+
+- **Deploy config:** `npm run deploy` deploys `apps/web/dist/dbd_tally_obs/wrangler.json`, the Worker config the Vite plugin generates. Don't run a bare `wrangler deploy` in `apps/web`: its default redirect points at an assets-only config, which would deploy a site with no API.
+- **First-time setup on a new account:**
+  - Create the D1 database (`cf d1 create --name dbd-tally-obs-registry`) and put its id in `apps/worker/wrangler.jsonc`.
+  - Set the admin key: `npx wrangler secret put ADMIN_KEY --config apps/web/dist/dbd_tally_obs/wrangler.json`.
+  - Keep the `ratelimits` `namespace_id` values unique within the account.
+- **Registry schema:** the Worker creates and upgrades it on first use. `migrations/0001_registry.sql` is the same schema, if you prefer to apply it explicitly.
+- **`cf` CLI:** `cf` 0.15 manages D1 and other resources here, but can't deploy this Vite project; `cf` 1.x with a typed `cloudflare.config.ts` could replace wrangler later.

@@ -8,7 +8,8 @@
     "build": "npm run typecheck && vite build",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
     "preview": "vite preview",
-    "db:migrate": "wrangler d1 migrations apply REGISTRY --local --config ../worker/wrangler.jsonc --persist-to .wrangler/state"
+    "db:migrate": "wrangler d1 migrations apply REGISTRY --local --config ../worker/wrangler.jsonc --persist-to .wrangler/state",
+    "deploy": "npm run build && rm -f dist/dbd_tally_obs/.dev.vars && wrangler deploy --config dist/dbd_tally_obs/wrangler.json"
   },
   "dependencies": {
     "@dto/core": "*",
@@ -18,11 +19,12 @@
     "react-router": "^7.18.8"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.72.2",
+    "@cloudflare/vite-plugin": "^1.72.2",
     "@types/node": "^24.0.0",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "cf": "^1.1.0",
     "typescript": "^5.9.3",
     "vite": "^8.4.4",
     "wrangler": "^4.175.0"
