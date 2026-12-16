@@ -76,9 +76,10 @@ export function authorize(ev: EventInput, ctx: AuthContext): string | null {
   const { role } = ctx;
   if (role === 'caster' || role === 'api') return 'forbidden';
   if (role === 'organizer') return null;
-  if (role === 'operator') return ev.type === 'config.set' ? 'forbidden' : null;
-  // inputter
   const type = ev.type === 'revoke' ? underlyingType(ev, ctx.lookup) : ev.type;
+  // Operators may not change event config, including by undoing/redoing a config.set.
+  if (role === 'operator') return type === 'config.set' ? 'forbidden' : null;
+  // inputter
   if (!type || !INPUT_TYPES.has(type)) return 'forbidden';
   const mid = eventMatchupId(ev, ctx.lookup);
   if (!mid) return 'forbidden';

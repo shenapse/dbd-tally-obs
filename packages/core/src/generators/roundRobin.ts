@@ -1,4 +1,5 @@
 import type { Group, MatchupConfig } from '../types';
+import { fitId } from './fitId';
 
 /**
  * Circle-method round robin for a group. Returns editable matchup configs;
@@ -19,7 +20,7 @@ export function roundRobin(group: Group, bestOf: number): MatchupConfig[] {
       // alternate home side for fairness
       const [x, y] = round % 2 === 0 ? [a, b] : [b, a];
       out.push({
-        id: `${group.id}--${x}--${y}`.slice(0, 64),
+        id: fitId(`${group.id}--${x}--${y}`),
         stageId: group.stageId,
         groupId: group.id,
         round,

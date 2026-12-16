@@ -1,4 +1,5 @@
 import type { I18nText, MatchupConfig } from '../types';
+import { fitId } from './fitId';
 
 /** Standard bracket seed order for a power-of-two size, e.g. 8 → [1,8,4,5,2,7,3,6]. */
 export function seedOrder(size: number): number[] {
@@ -61,7 +62,7 @@ export function singleElim(seeds: (string | null)[], opts: ElimOptions): Matchup
   // seed numbers beyond seeds.length are byes
   const slotSeed = order.map((s) => (s <= seeds.length ? s : 0));
   const out: MatchupConfig[] = [];
-  const mid = (r: number, i: number) => `${prefix}-r${r}-m${i}`.slice(0, 64);
+  const mid = (r: number, i: number) => fitId(prefix, `-r${r}-m${i}`);
   const bo = (r: number) => opts.bestOfFromFinal?.[rounds - 1 - r] ?? opts.bestOf;
 
   // round 0
