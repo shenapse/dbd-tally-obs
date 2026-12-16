@@ -179,6 +179,7 @@ function SlotEditor({ label, slot, selfId, onChange }: { label: string; slot: Sl
       <legend>{label}</legend>
       <div className="row wrap">
         <select
+          aria-label={`${label}: ${t('a11y.slotKind')}`}
           value={slot.kind}
           onChange={(e) =>
             onChange(e.target.value === 'team' ? { kind: 'team', teamId: null } : { kind: 'from', matchupId: others[0]?.id ?? '', take: 'winner' })
@@ -190,7 +191,7 @@ function SlotEditor({ label, slot, selfId, onChange }: { label: string; slot: Sl
           </option>
         </select>
         {slot.kind === 'team' ? (
-          <select value={slot.teamId ?? ''} onChange={(e) => onChange({ kind: 'team', teamId: e.target.value || null })}>
+          <select aria-label={`${label}: ${t('common.team')}`} value={slot.teamId ?? ''} onChange={(e) => onChange({ kind: 'team', teamId: e.target.value || null })}>
             <option value="">{t('common.tbd')}</option>
             {teams.map((tm) => (
               <option key={tm.id} value={tm.id}>
@@ -200,11 +201,11 @@ function SlotEditor({ label, slot, selfId, onChange }: { label: string; slot: Sl
           </select>
         ) : (
           <>
-            <select value={slot.take} onChange={(e) => onChange({ ...slot, take: e.target.value as 'winner' | 'loser' })}>
+            <select aria-label={`${label}: ${t('a11y.take')}`} value={slot.take} onChange={(e) => onChange({ ...slot, take: e.target.value as 'winner' | 'loser' })}>
               <option value="winner">{t('matchups.take.winner')}</option>
               <option value="loser">{t('matchups.take.loser')}</option>
             </select>
-            <select value={slot.matchupId} onChange={(e) => onChange({ ...slot, matchupId: e.target.value })}>
+            <select aria-label={`${label}: ${t('a11y.fromMatchup')}`} value={slot.matchupId} onChange={(e) => onChange({ ...slot, matchupId: e.target.value })}>
               {others.map((x) => (
                 <option key={x.id} value={x.id}>
                   {matchupContext(s.state, x, lang)} · {shortMatchupLabel(s.state, x, lang)}

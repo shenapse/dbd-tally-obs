@@ -17,6 +17,9 @@ import type {
   LinkInfo,
   LogResponse,
   MeResponse,
+  PrivateEventInfo,
+  PrivateInfo,
+  PrivateMatchupInfo,
   RegistryEntry,
   RehearsalRequest,
   RehearsalResponse,
@@ -30,12 +33,23 @@ export class ApiError extends Error {
     public code: string,
     message?: string,
     public index?: number,
+    /** Seconds to wait before retrying (HTTP 429 `Retry-After`). */
+    public retryAfter?: number,
   ) {
     super(message ?? code);
   }
 }
 
-type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+/** `Retry-After` as seconds (delta-seconds or HTTP date), or undefined. */
+export function parseRetryAfter(v: string | null): number | undefined {
+  if (!v) return undefined;
+  const n = Number(v);
+  if (Number.isFinite(n) && n >= 0) return Math.ceil(n);
+  const d = Date.parse(v);
+  return Number.isNaN(d) ? undefined : Math.max(0, Math.ceil((d - Date.now()) / 1000));
+}
 
 export async function request<T>(method: Method, path: string, token: string, body?: unknown): Promise<T> {
   let res: Response;
@@ -63,8 +77,18 @@ export async function request<T>(method: Method, path: string, token: string, bo
   if (!res.ok) {
     const b = (data ?? {}) as Partial<ApiErrorBody>;
     const fallback =
-      res.status === 401 ? 'unauthorized' : res.status === 403 ? 'forbidden' : res.status === 404 ? 'not_found' : res.status === 410 ? 'expired' : `http_${res.status}`;
-    throw new ApiError(res.status, b.error ?? fallback, b.message, b.index);
+      res.status === 401
+        ? 'unauthorized'
+        : res.status === 403
+          ? 'forbidden'
+          : res.status === 404
+            ? 'not_found'
+            : res.status === 410
+              ? 'expired'
+              : res.status === 429
+                ? 'rate_limited'
+                : `http_${res.status}`;
+    throw new ApiError(res.status, b.error ?? fallback, b.message, b.index, res.status === 429 ? (parseRetryAfter(res.headers.get('Retry-After')) ?? 5) : undefined);
   }
   return data as T;
 }
@@ -98,6 +122,10 @@ export function eventApi(eventId: string, token: string) {
     actors: () => r<ActorsResponse>('GET', '/actors'),
     exportFile: () => r<ExportFile>('GET', '/export'),
     rehearsal: (body: RehearsalRequest) => r<RehearsalResponse>('POST', '/rehearsal', body),
+    /** Staff-only private notes (participant info). Never requested by caster/overlay pages. */
+    privateInfo: () => r<PrivateInfo>('GET', '/private'),
+    putPrivateEvent: (body: PrivateEventInfo) => r<PrivateInfo>('PUT', '/private/event', body),
+    putPrivateMatchup: (matchupId: string, body: PrivateMatchupInfo) => r<PrivateInfo>('PUT', `/private/matchups/${encodeURIComponent(matchupId)}`, body),
   };
 }
 

@@ -5,6 +5,7 @@ import { cleanI18n } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
 import { useToast } from '../../lib/toast';
 import { Field, I18nTextField } from '../../components/common';
+import { PrivateFooterEditor } from '../../components/Texts';
 import { ExportPanel, RehearsalPanel } from './EventTools';
 
 type Draft = Omit<EventConfig, 'sandbox'>;
@@ -159,6 +160,7 @@ export function EventSettings() {
           )}
         </div>
       </form>
+      <PrivateFooterEditor />
       <ExportPanel />
       <RehearsalPanel />
     </div>

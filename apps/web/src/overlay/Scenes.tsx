@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import {
   creditedSide,
   currentGameHalf,
+  defaultLayout,
   groupsOfStage,
   groupStandings,
   isTimerRunning,
@@ -17,11 +18,13 @@ import {
   type Lang,
   type Matchup,
   type MetricDef,
+  type OverlayLayout,
   type TournamentState,
 } from '@dto/core';
 import { translate, type MessageKey } from '../i18n';
 import { doubleElimSections, hasDoubleElimLayout, roundColumns } from '../lib/bracket';
 import { formatMetric, sideColor, sideName, teamName } from '../lib/format';
+import { themeVars } from './theme';
 
 export interface SceneProps {
   state: TournamentState;
@@ -40,8 +43,7 @@ export function hasRunningTimer(state: TournamentState, cs: CasterState): boolea
 
 export function SceneView(props: SceneProps) {
   const { state, cs } = props;
-  const theme = state.config.theme;
-  const style = { '--ov-primary': theme.primary, '--ov-accent': theme.accent } as CSSProperties;
+  const style = themeVars(state.config.theme);
   let body;
   switch (cs.scene) {
     case 'scoreboard':
@@ -76,6 +78,31 @@ function NoMatchup({ lang }: { lang: Lang }) {
   return <div className="ov-empty">{tr(lang, 'ov.noMatchup')}</div>;
 }
 
+/** Event logo (theme.logoUrl) in the top-right corner of full-frame panels. */
+function PanelLogo({ state }: { state: TournamentState }) {
+  const logo = state.config.theme.logoUrl;
+  return logo ? <img className="ov-panel-logo" src={logo} alt="" /> : null;
+}
+
+/**
+ * Placement of compact scenes on the 1920×1080 stage (caster layout): anchor corner/edge,
+ * offsets inward from that edge (centered anchors shift right by offsetX) and a scale around the anchor.
+ */
+export function layoutStyle(l: OverlayLayout): CSSProperties {
+  const [v, h] = l.anchor.split('-') as ['top' | 'bottom', 'left' | 'center' | 'right'];
+  const k = Math.min(150, Math.max(50, l.scale)) / 100;
+  const st: CSSProperties = { position: 'absolute', transformOrigin: `${v} ${h}` };
+  st[v] = l.offsetY;
+  if (h === 'center') {
+    st.left = '50%';
+    st.transform = `translateX(calc(-50% + ${l.offsetX}px)) scale(${k})`;
+  } else {
+    st[h] = l.offsetX;
+    st.transform = `scale(${k})`;
+  }
+  return st;
+}
+
 // ---------------- Scoreboard ----------------
 
 function Scoreboard(props: SceneProps) {
@@ -108,8 +135,9 @@ function Scoreboard(props: SceneProps) {
     );
   };
 
+  const layout = cs.layout ?? defaultLayout();
   return (
-    <div className="sb">
+    <div className={`sb sb-${layout.anchor.startsWith('bottom') ? 'bottom' : 'top'}`} style={layoutStyle(layout)}>
       {teamBlock('a')}
       <div className="sb-center">
         {logo && <img className="sb-logo" src={logo} alt="" />}
@@ -159,6 +187,7 @@ function GameResult(props: SceneProps) {
   const rows = ([0, 1] as const).flatMap((hi) => (['a', 'b'] as const).map((side) => ({ hi, side })));
   return (
     <div className="ov-panel">
+      <PanelLogo state={state} />
       <div className="ov-panel-title">
         {tr(lang, 'ov.game', { n: gi + 1 })}
         {g.map && <span className="ov-sub"> · {g.map}</span>}
@@ -224,6 +253,7 @@ function MatchupFinal(props: SceneProps) {
   );
   return (
     <div className="ov-panel mf">
+      <PanelLogo state={state} />
       <div className="ov-panel-title">{matchupContext(state, m, lang)}</div>
       <div className="ov-panel-sub">{tr(lang, 'ov.final')}</div>
       <div className="mf-row">
@@ -265,6 +295,7 @@ function GroupTable({ state, cs }: SceneProps) {
   const metrics = metricsFor(state.config);
   return (
     <div className={`ov-panel gt gt-${ids.length}`}>
+      <PanelLogo state={state} />
       {ids.map((gid) => {
         const rows = groupStandings(state, gid);
         return (
@@ -330,6 +361,7 @@ function BracketScene({ state, cs }: SceneProps) {
   }
   return (
     <div className="ov-panel br">
+      <PanelLogo state={state} />
       <div className="ov-panel-title">{title}</div>
       <div className="br-cols">
         {roundColumns(ms).map((col, i) => (
@@ -406,6 +438,7 @@ function DoubleElimBracket({ state, cs, title, sec }: { state: TournamentState; 
     );
   return (
     <div className="ov-panel br brde" style={style}>
+      <PanelLogo state={state} />
       <div className="ov-panel-title">{title}</div>
       <div className="brde-body">
         <div className="brde-main">

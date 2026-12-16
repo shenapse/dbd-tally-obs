@@ -47,11 +47,11 @@ export function History({ m, canUndo, actorLabel }: { m: Matchup; canUndo: boole
                 {!isRevoke && canUndo && (
                   <span className="hist-actions">
                     {active ? (
-                      <button className="btn-sm" onClick={() => undo(e.seq)}>
+                      <button className="btn-sm" onClick={() => undo(e.seq)} aria-label={`${t('input.undo')} #${e.seq}`}>
                         {t('input.undo')}
                       </button>
                     ) : (
-                      <button className="btn-sm" onClick={() => redo(e.seq)} disabled={!activeRevokerOf(p, e.seq)}>
+                      <button className="btn-sm" onClick={() => redo(e.seq)} disabled={!activeRevokerOf(p, e.seq)} aria-label={`${t('input.redo')} #${e.seq}`}>
                         {t('input.redo')}
                       </button>
                     )}

@@ -58,7 +58,7 @@ function Connected({
   return (
     <StreamProvider stream={stream}>
       <div className="page">
-        {stream.state.config.sandbox && stream.status !== 'expired' && <RehearsalBanner />}
+        {stream.state.config.sandbox && stream.status !== 'expired' && <RehearsalBanner expiresAt={stream.me?.expiresAt} />}
         <header className="topbar">
           <div className="brand">
             <span className="brand-app">{t('app.name')}</span>

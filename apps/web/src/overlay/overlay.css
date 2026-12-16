@@ -7,6 +7,9 @@ html.overlay-mode, html.overlay-mode body, html.overlay-mode #root { background:
 .ov-root {
   --ov-primary: #e11d48;
   --ov-accent: #0ea5e9;
+  --ov-on-primary: #ffffff;
+  --ov-primary-text: var(--ov-primary);
+  --ov-accent-text: var(--ov-accent);
   --ov-bg: rgba(10, 12, 18, 0.88);
   --ov-text: #f8fafc;
   position: absolute; inset: 0; color: var(--ov-text);
@@ -19,7 +22,8 @@ html.overlay-mode, html.overlay-mode body, html.overlay-mode #root { background:
 .ov-dot { display: inline-block; width: 18px; height: 18px; border-radius: 4px; margin-right: 12px; vertical-align: -2px; }
 
 /* ---- scoreboard ---- */
-.sb { position: absolute; top: 24px; left: 50%; transform: translateX(-50%); width: 1560px; display: grid; grid-template-columns: 1fr 300px 1fr; align-items: start; }
+.sb { width: 1560px; display: grid; grid-template-columns: 1fr 300px 1fr; align-items: start; }
+.sb-bottom { align-items: end; }
 .sb-team { background: var(--ov-bg); padding: 14px 22px 16px; display: flex; flex-direction: column; gap: 10px; min-height: 150px; }
 .sb-a { border-radius: 14px 0 0 14px; border-left: 12px solid var(--team); }
 .sb-b { border-radius: 0 14px 14px 0; border-right: 12px solid var(--team); align-items: flex-end; text-align: right; }
@@ -36,17 +40,20 @@ html.overlay-mode, html.overlay-mode body, html.overlay-mode #root { background:
 .sb-metric-value { font-size: 34px; font-weight: 800; }
 .sb-metric-max { font-size: 18px; opacity: 0.55; margin-left: 2px; }
 .sb-metric.running .sb-metric-value { color: #fca5a5; }
-.sb-center { background: var(--ov-primary); display: flex; flex-direction: column; align-items: center; padding: 10px 0 14px; min-height: 170px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); border-radius: 0 0 14px 14px; }
+.sb-center { background: var(--ov-primary); color: var(--ov-on-primary); display: flex; flex-direction: column; align-items: center; padding: 10px 0 14px; min-height: 170px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); border-radius: 0 0 14px 14px; }
+.sb-bottom .sb-center { border-radius: 14px 14px 0 0; }
 .sb-logo { max-height: 44px; max-width: 200px; object-fit: contain; margin-bottom: 4px; }
 .sb-score { font-size: 78px; font-weight: 900; line-height: 1; display: flex; gap: 14px; }
 .sb-dash { opacity: 0.6; margin: 0 10px; }
-.sb-game { font-size: 22px; font-weight: 700; background: rgba(0, 0, 0, 0.3); border-radius: 6px; padding: 2px 12px; margin-top: 8px; }
-.sb-context { font-size: 20px; margin-top: 6px; color: #fff; opacity: 0.9; text-align: center; padding: 0 10px; }
+.sb-game { font-size: 22px; font-weight: 700; color: #fff; background: rgba(0, 0, 0, 0.45); border-radius: 6px; padding: 2px 12px; margin-top: 8px; }
+.sb-context { font-size: 20px; margin-top: 6px; color: inherit; opacity: 0.9; text-align: center; padding: 0 10px; }
 
 /* ---- panels (game result, final, tables, bracket) ---- */
 .ov-panel { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--ov-bg); border-radius: 18px; padding: 36px 48px; min-width: 1100px; border-top: 10px solid var(--ov-primary); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
 .ov-panel-title { font-size: 48px; font-weight: 800; }
-.ov-panel-sub { font-size: 26px; color: var(--ov-accent); font-weight: 700; margin-bottom: 20px; }
+.ov-panel-logo { position: absolute; top: 28px; right: 40px; max-height: 76px; max-width: 260px; object-fit: contain; }
+.brde .ov-panel-logo { top: 18px; right: 28px; max-height: 44px; }
+.ov-panel-sub { font-size: 26px; color: var(--ov-accent-text); font-weight: 700; margin-bottom: 20px; }
 .ov-sub { opacity: 0.7; font-weight: 600; }
 .ov-table { width: 100%; border-collapse: collapse; font-size: 30px; }
 .ov-table th { font-size: 20px; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.7; text-align: right; padding: 8px 14px; }
@@ -76,7 +83,7 @@ html.overlay-mode, html.overlay-mode body, html.overlay-mode #root { background:
 .br { min-width: 1700px; }
 .br-cols { display: flex; gap: 40px; margin-top: 20px; }
 .br-col { flex: 1; display: flex; flex-direction: column; }
-.br-round { font-size: 22px; font-weight: 700; color: var(--ov-accent); margin-bottom: 12px; }
+.br-round { font-size: 22px; font-weight: 700; color: var(--ov-accent-text); margin-bottom: 12px; }
 .br-col-items { flex: 1; display: flex; flex-direction: column; justify-content: space-around; gap: 18px; }
 .br-card { background: rgba(255, 255, 255, 0.06); border-radius: 10px; overflow: hidden; border: 2px solid transparent; }
 .br-card.live { border-color: var(--ov-primary); }
@@ -93,7 +100,7 @@ html.overlay-mode, html.overlay-mode body, html.overlay-mode #root { background:
 .brde-body { flex: 1; display: grid; grid-template-columns: 1fr 360px; gap: 32px; min-height: 0; }
 .brde-main { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
 .brde-section { display: flex; flex-direction: column; min-height: 0; }
-.brde-title { font-size: 20px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ov-primary); height: 30px; line-height: 30px; }
+.brde-title { font-size: 20px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ov-primary-text); height: 30px; line-height: 30px; }
 .brde-cols { flex: 1; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 18px; min-height: 0; }
 .brde .br-round { font-size: 15px; height: 22px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brde .br-col { min-width: 0; }
@@ -106,3 +113,13 @@ html.overlay-mode, html.overlay-mode body, html.overlay-mode #root { background:
 .brde-final .br-round { font-size: 17px; height: auto; }
 .brde-other { display: flex; flex-direction: column; gap: 8px; }
 .brde-other .br-slot { font-size: 18px; padding: 6px 10px; }
+
+/* PNG export: an unscaled 1920×1080 copy of the stage, rendered off-screen. */
+.ov-export-host { position: fixed; left: -30000px; top: 0; width: 1920px; height: 1080px; pointer-events: none; }
+.ov-export { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+.ov-export-backdrop { position: absolute; inset: 0; }
+
+/* Respect reduced motion in overlays and previews. */
+@media (prefers-reduced-motion: reduce) {
+  .ov-root *, .ov-root *::before, .ov-root *::after { transition: none !important; animation: none !important; }
+}

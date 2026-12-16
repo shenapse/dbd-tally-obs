@@ -93,11 +93,11 @@ function Generator({ stageId, kind, bestOf }: { stageId: string; kind: Extract<S
   return (
     <section className="card stack">
       <h3>{t('bracket.generate')}</h3>
-      <div className="seg">
-        <button type="button" className={source === 'teams' ? 'on' : ''} onClick={() => setSource('teams')}>
+      <div className="seg" role="group" aria-label={t('bracket.source')}>
+        <button type="button" className={source === 'teams' ? 'on' : ''} aria-pressed={source === 'teams'} onClick={() => setSource('teams')}>
           {t('bracket.fromTeams')}
         </button>
-        <button type="button" className={source === 'tbd' ? 'on' : ''} onClick={() => setSource('tbd')}>
+        <button type="button" className={source === 'tbd' ? 'on' : ''} aria-pressed={source === 'tbd'} onClick={() => setSource('tbd')}>
           {t('bracket.tbdSlots')}
         </button>
       </div>
@@ -108,20 +108,25 @@ function Generator({ stageId, kind, bestOf }: { stageId: string; kind: Extract<S
               <span className="muted seed-no">{t('bracket.seed', { n: i + 1 })}</span>
               <Swatch color={s.state.teams[id]?.color ?? '#888'} />
               <span className="grow">{text(s.state.teams[id]?.name, lang)}</span>
-              <button type="button" className="btn-sm" onClick={() => move(i, -1)} aria-label="up">
+              <button type="button" className="btn-sm" onClick={() => move(i, -1)} disabled={i === 0} aria-label={t('a11y.moveUp', { name: text(s.state.teams[id]?.name, lang) })}>
                 ↑
               </button>
-              <button type="button" className="btn-sm" onClick={() => move(i, 1)} aria-label="down">
+              <button type="button" className="btn-sm" onClick={() => move(i, 1)} disabled={i === seeds.length - 1} aria-label={t('a11y.moveDown', { name: text(s.state.teams[id]?.name, lang) })}>
                 ↓
               </button>
-              <button type="button" className="btn-sm btn-danger" onClick={() => setSeeds(seeds.filter((x) => x !== id))}>
+              <button
+                type="button"
+                className="btn-sm btn-danger"
+                onClick={() => setSeeds(seeds.filter((x) => x !== id))}
+                aria-label={`${t('common.remove')}: ${text(s.state.teams[id]?.name, lang)}`}
+              >
                 ×
               </button>
             </li>
           ))}
           {unused.length > 0 && (
             <li>
-              <select value="" onChange={(e) => e.target.value && setSeeds([...seeds, e.target.value])}>
+              <select value="" aria-label={t('a11y.addSeed')} onChange={(e) => e.target.value && setSeeds([...seeds, e.target.value])}>
                 <option value="">+ {t('common.add')}</option>
                 {unused.map((x) => (
                   <option key={x.id} value={x.id}>
@@ -219,6 +224,7 @@ function BracketCard({ m }: { m: Matchup }) {
           <select
             className="slot-override"
             title={t('bracket.override')}
+            aria-label={`${t('bracket.override')}: ${t(side === 'a' ? 'matchups.slotA' : 'matchups.slotB')}`}
             value={m.overrides[side] ?? ''}
             onChange={(e) => override(side, e.target.value || null)}
           >

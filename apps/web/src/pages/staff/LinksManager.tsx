@@ -124,7 +124,8 @@ export function LinksManager() {
               {links.map((l) => (
                 <tr key={l.id} className={l.revoked ? 'revoked' : ''}>
                   <td>
-                    {l.label} {l.id === s.me?.linkId && <span className="tag">{t('common.you')}</span>}
+                    {l.label} {l.id === s.me?.linkId && <span className="tag">{t('common.you')}</span>}{' '}
+                    {l.imported && l.revoked && <span className="tag tag-warn">{t('links.imported')}</span>}
                   </td>
                   <td>{t(`role.${l.role}`)}</td>
                   <td>{hasDelay(l.role) ? `${l.delayMs / 1000}s` : ''}</td>

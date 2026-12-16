@@ -14,8 +14,9 @@ export function viewTime(state: TournamentState, cs: CasterState, serverNow: num
 }
 
 /** The caster's overlay, driven by its delayed stream and server-side caster state. */
-export function LiveOverlay({ stream, forceVisible }: { stream: EventStream; forceVisible?: boolean }) {
-  const cs = stream.caster?.state;
+export function LiveOverlay({ stream, forceVisible, override }: { stream: EventStream; forceVisible?: boolean; /** Local, not yet saved changes (preview only). */ override?: Partial<CasterState> }) {
+  const base = stream.caster?.state;
+  const cs = base && override ? { ...base, ...override } : base;
   const running = cs ? hasRunningTimer(stream.state, cs) : false;
   useNow(running ? 50 : 1000);
   if (!cs) return null;

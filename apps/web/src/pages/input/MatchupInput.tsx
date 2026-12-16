@@ -4,6 +4,8 @@ import { useI18n } from '../../i18n';
 import { sideColor, sideName } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
 import { SeriesScore } from '../../components/MatchupBits';
+import { onTabListKeyDown } from '../../components/common';
+import { MatchupTextsPanel } from '../../components/Texts';
 import { HalfPanel } from './HalfPanel';
 import { History } from './History';
 import { ClaimBadge, ClaimControls, type Claims } from './InputConsole';
@@ -85,10 +87,18 @@ export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
         {!canEdit && <p className="notice warn">{t('input.readOnly')}</p>}
       </section>
 
-      <nav className="tabs">
+      <nav className="tabs" role="tablist" aria-label={t('a11y.games')} onKeyDown={onTabListKeyDown}>
         {m.games.map((gm, i) => (
-          <button key={i} type="button" className={i === gi ? 'on' : ''} onClick={() => setGame(i)}>
-            {now.marked && now.game === i && <span className="live-dot" title={t('live.onAir')} />}
+          <button
+            key={i}
+            type="button"
+            role="tab"
+            aria-selected={i === gi}
+            tabIndex={i === gi ? 0 : -1}
+            className={i === gi ? 'on' : ''}
+            onClick={() => setGame(i)}
+          >
+            {now.marked && now.game === i && <span className="live-dot" title={t('live.onAir')} aria-label={t('live.onAir')} role="img" />}
             {t('input.game', { n: i + 1 })}
             {gm.declaredWinner && (
               <span className="tab-win">
@@ -132,6 +142,8 @@ export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
           {canEdit && <p className="hint">{t('input.shortcuts')}</p>}
         </>
       )}
+
+      <MatchupTextsPanel matchupId={m.id} canEditNotes={canEdit || claims.isOp} />
 
       <History m={m} canUndo={canEdit || claims.isOp} actorLabel={claims.actorLabel} />
     </div>

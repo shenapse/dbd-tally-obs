@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ERR_RATE_LIMITED,
   isStaff,
+  WS_CLOSE,
   Projector,
   type ActorInfo,
   type CasterResponse,
@@ -9,6 +11,7 @@ import {
   type LogEntry,
   type LogResponse,
   type MeResponse,
+  type PrivateInfo,
   type TournamentState,
   type WsClientMessage,
   type WsServerMessage,
@@ -35,6 +38,12 @@ export interface EventStream {
   /** Link id → label/role for history and claims (staff only; loaded lazily). */
   actors: ReadonlyMap<string, ActorInfo>;
   setCaster: (c: CasterResponse) => void;
+  /**
+   * Staff-only private notes (participant call info). Always null for caster/api links: they never
+   * request it and any pushed `private` message is dropped.
+   */
+  privateInfo: PrivateInfo | null;
+  setPrivateInfo: (p: PrivateInfo) => void;
   /** Viewer is beyond its delay horizon (delayed readers only). */
   ahead: boolean;
   /** serverNow − Date.now() in ms. */
@@ -50,6 +59,17 @@ const PING_MS = 25_000;
 /** Rehearsal (sandbox) event past its expiry: the server answers 410 `expired`. */
 const EXPIRED = 'expired';
 const ACTOR_REFETCH_MS = 1500;
+/** Close codes meaning "slow down": the server's own (4008) and the standard 1013 Try Again Later. */
+const RATE_LIMIT_CLOSE = new Set<number>([WS_CLOSE.rateLimited, 1013]);
+const RATE_LIMITED = ERR_RATE_LIMITED;
+/** Wait at least this long after a rate-limit signal that carries no Retry-After. */
+const RATE_LIMIT_DEFAULT_MS = 10_000;
+
+/** A WS error message may carry the wait as seconds ("retry after 12" / "12"); otherwise use the default. */
+function retryAfterMs(message: string | undefined): number {
+  const n = message ? Number(/(\d+(?:\.\d+)?)/.exec(message)?.[1]) : NaN;
+  return Number.isFinite(n) && n > 0 && n < 3600 ? n * 1000 : RATE_LIMIT_DEFAULT_MS;
+}
 
 function wsUrl(eventId: string): string {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -63,6 +83,9 @@ function wsUrl(eventId: string): string {
  */
 export function useEventStream(eventId: string, token: string): EventStream {
   const toast = useToast();
+  // The toast API changes identity with the UI language; keep it out of the socket effect's deps.
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
   const api = useMemo(() => eventApi(eventId, token), [eventId, token]);
   const projRef = useRef<Projector>(new Projector());
   const [version, setVersion] = useState(0);
@@ -70,6 +93,8 @@ export function useEventStream(eventId: string, token: string): EventStream {
   const [me, setMe] = useState<MeResponse | null>(null);
   const [claims, setClaims] = useState<ClaimInfo[]>([]);
   const [caster, setCasterState] = useState<CasterResponse | null>(null);
+  const [privateInfo, setPrivateInfoState] = useState<PrivateInfo | null>(null);
+  const roleRef = useRef<MeResponse['role'] | null>(null);
   const [ahead, setAhead] = useState(false);
   const offsetRef = useRef(0);
   const [clockOffset, setClockOffset] = useState(0);
@@ -115,12 +140,26 @@ export function useEventStream(eventId: string, token: string): EventStream {
     [syncClock],
   );
 
+  const setPrivateInfo = useCallback((p: PrivateInfo) => {
+    // Defensive: only staff may ever hold private notes in memory.
+    if (roleRef.current && isStaff(roleRef.current)) setPrivateInfoState(p);
+  }, []);
+
   useEffect(() => {
     projRef.current = new Projector();
     bump();
+    setPrivateInfoState(null);
+    roleRef.current = null;
     let ws: WebSocket | null = null;
     let stopped = false;
     let retry = 0;
+    /** Do not reconnect before this time (ms epoch): set by rate-limit signals. */
+    let notBefore = 0;
+    const slowDown = (ms = RATE_LIMIT_DEFAULT_MS) => {
+      const first = notBefore < Date.now();
+      notBefore = Math.max(notBefore, Date.now() + ms);
+      if (first) toastRef.current.error(new ApiError(429, RATE_LIMITED, undefined, undefined, Math.ceil(ms / 1000)));
+    };
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let pingTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -144,10 +183,20 @@ export function useEventStream(eventId: string, token: string): EventStream {
             retry = 0;
             setStatus('open');
             setMe(msg.me);
+            roleRef.current = msg.me.role;
             syncClock(msg.serverNow);
             // Fallbacks in case the server does not push these right after auth.
             if (msg.me.role === 'caster') api.caster().then((c) => casterSeenAt.current === 0 && setCaster(c)).catch(() => {});
-            if (isStaff(msg.me.role)) api.claims().then((c) => setClaims(c.claims)).catch(() => {});
+            if (isStaff(msg.me.role)) {
+              api.claims().then((c) => setClaims(c.claims)).catch(() => {});
+              // Private notes: staff only. Older servers answer 404; then the texts work without notes.
+              api
+                .privateInfo()
+                .then((p) => !stopped && setPrivateInfo(p))
+                .catch((e: unknown) => {
+                  if (e instanceof ApiError && e.status === 429) slowDown((e.retryAfter ?? 5) * 1000);
+                });
+            }
             break;
           case 'log':
             applyLog(msg);
@@ -160,8 +209,14 @@ export function useEventStream(eventId: string, token: string): EventStream {
             setCaster(rest);
             break;
           }
+          case 'private': {
+            const { type: _t, ...rest } = msg;
+            setPrivateInfo(rest);
+            break;
+          }
           case 'error':
-            if (msg.error === EXPIRED) {
+            if (msg.error === RATE_LIMITED) slowDown(retryAfterMs(msg.message));
+            else if (msg.error === EXPIRED) {
               stopped = true;
               setStatus('expired');
               sock.close();
@@ -169,7 +224,7 @@ export function useEventStream(eventId: string, token: string): EventStream {
               stopped = true;
               setStatus('unauthorized');
               sock.close();
-            } else toast.error(new Error(msg.message ?? msg.error));
+            } else toastRef.current.error(new Error(msg.message ?? msg.error));
             break;
           case 'pong':
             break;
@@ -178,16 +233,17 @@ export function useEventStream(eventId: string, token: string): EventStream {
       sock.onclose = (ev) => {
         if (ws === sock) ws = null;
         if (stopped) return;
-        if (ev.reason === EXPIRED) {
+        if (ev.reason === EXPIRED || ev.code === WS_CLOSE.expired) {
           stopped = true;
           setStatus('expired');
           return;
         }
-        if (ev.code === 4001 || ev.code === 1008) {
+        if (ev.code === WS_CLOSE.unauthorized || ev.code === 1008) {
           stopped = true;
           setStatus('unauthorized');
           return;
         }
+        if (RATE_LIMIT_CLOSE.has(ev.code) || ev.reason === RATE_LIMITED) slowDown();
         setStatus('closed');
         retry++;
         // A failed upgrade (unknown or expired event) only shows up as 1006; probe over HTTP now and then.
@@ -197,10 +253,15 @@ export function useEventStream(eventId: string, token: string): EventStream {
               stopped = true;
               clearTimeout(retryTimer);
               setStatus(e.status === 410 || e.code === EXPIRED ? 'expired' : 'unauthorized');
+            } else if (e instanceof ApiError && e.status === 429) {
+              // Push the pending reconnect out to the server's Retry-After.
+              slowDown((e.retryAfter ?? 5) * 1000);
+              clearTimeout(retryTimer);
+              retryTimer = setTimeout(connect, Math.max(0, notBefore - Date.now()) + Math.random() * 500);
             }
           });
-        const delay = Math.min(15_000, 500 * 2 ** Math.min(retry, 5)) + Math.random() * 300;
-        retryTimer = setTimeout(connect, delay);
+        const backoff = Math.min(15_000, 500 * 2 ** Math.min(retry, 5)) + Math.random() * 300;
+        retryTimer = setTimeout(connect, Math.max(backoff, notBefore - Date.now()));
       };
       sock.onerror = () => {
         /* onclose follows */
@@ -210,7 +271,7 @@ export function useEventStream(eventId: string, token: string): EventStream {
     connect();
     pingTimer = setInterval(() => send({ type: 'ping' }), PING_MS);
     const onOnline = () => {
-      if (!ws && !stopped) {
+      if (!ws && !stopped && Date.now() >= notBefore) {
         clearTimeout(retryTimer);
         connect();
       }
@@ -223,7 +284,7 @@ export function useEventStream(eventId: string, token: string): EventStream {
       window.removeEventListener('online', onOnline);
       ws?.close();
     };
-  }, [eventId, token, api, applyLog, bump, setCaster, syncClock, toast]);
+  }, [eventId, token, api, applyLog, bump, setCaster, setPrivateInfo, syncClock]);
 
   // Actor labels (staff): load once authenticated, and again when the log names an unknown link.
   const role = me?.role;
@@ -309,6 +370,8 @@ export function useEventStream(eventId: string, token: string): EventStream {
     setClaims,
     caster,
     setCaster,
+    privateInfo,
+    setPrivateInfo,
     actors,
     ahead,
     clockOffset,

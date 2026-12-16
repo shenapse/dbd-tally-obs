@@ -1,12 +1,14 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { LANGS, type I18nText } from '@dto/core';
 import { useI18n, useT } from '../i18n';
+import { fmtDateTime, fmtRemaining } from '../lib/format';
+import { useNow } from '../lib/streamContext';
 import type { ConnStatus } from '../lib/useEventStream';
 
 export function LangToggle() {
   const { lang, setLang } = useI18n();
   return (
-    <div className="seg" role="group" aria-label="Language">
+    <div className="seg" role="group" aria-label="Language / 言語">
       {LANGS.map((l) => (
         <button key={l} type="button" className={l === lang ? 'on' : ''} onClick={() => setLang(l)} aria-pressed={l === lang}>
           {l === 'en' ? 'EN' : '日本語'}
@@ -16,7 +18,7 @@ export function LangToggle() {
   );
 }
 
-export function CopyButton({ value, className }: { value: string; className?: string }) {
+export function CopyButton({ value, className, label }: { value: string; className?: string; /** Accessible name, e.g. "Copy match call". */ label?: string }) {
   const t = useT();
   const [done, setDone] = useState(false);
   const copy = async () => {
@@ -34,7 +36,7 @@ export function CopyButton({ value, className }: { value: string; className?: st
     setTimeout(() => setDone(false), 1500);
   };
   return (
-    <button type="button" className={className ?? 'btn-sm'} onClick={copy}>
+    <button type="button" className={className ?? 'btn-sm'} onClick={copy} aria-label={label && !done ? label : undefined} aria-live="polite">
       {done ? t('common.copied') : t('common.copy')}
     </button>
   );
@@ -46,7 +48,7 @@ export function UrlBox({ label, url }: { label?: string; url: string }) {
     <div className="urlbox">
       {label && <div className="urlbox-label">{label}</div>}
       <div className="row">
-        <input readOnly value={url} onFocus={(e) => e.currentTarget.select()} className="mono grow" />
+        <input readOnly value={url} aria-label={label ?? url} onFocus={(e) => e.currentTarget.select()} className="mono grow" />
         <CopyButton value={url} />
       </div>
     </div>
@@ -104,11 +106,55 @@ export interface TabDef<K extends string> {
   label: string;
 }
 
-export function Tabs<K extends string>({ tabs, active, onChange }: { tabs: TabDef<K>[]; active: K; onChange: (k: K) => void }) {
+/**
+ * Arrow-key navigation for a `role="tablist"` (WAI-ARIA tabs, automatic activation):
+ * ←/→ (and ↑/↓) move to the previous/next enabled tab, Home/End to the first/last, and select it.
+ */
+export function onTabListKeyDown(e: KeyboardEvent<HTMLElement>) {
+  const keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
+  if (!keys.includes(e.key)) return;
+  const tabs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)')];
+  if (!tabs.length) return;
+  const cur = tabs.indexOf(document.activeElement as HTMLButtonElement);
+  if (cur < 0) return;
+  e.preventDefault();
+  const n = tabs.length;
+  const next =
+    e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (cur - 1 + n) % n : (cur + 1) % n;
+  tabs[next]!.focus();
+  tabs[next]!.click();
+}
+
+export const tabId = (prefix: string, id: string) => `${prefix}-tab-${id}`;
+export const panelId = (prefix: string) => `${prefix}-panel`;
+
+export function Tabs<K extends string>({
+  tabs,
+  active,
+  onChange,
+  label,
+  idPrefix = 'main',
+}: {
+  tabs: TabDef<K>[];
+  active: K;
+  onChange: (k: K) => void;
+  label?: string;
+  idPrefix?: string;
+}) {
   return (
-    <nav className="tabs" role="tablist">
+    <nav className="tabs" role="tablist" aria-label={label} onKeyDown={onTabListKeyDown}>
       {tabs.map((tab) => (
-        <button key={tab.id} role="tab" type="button" aria-selected={tab.id === active} className={tab.id === active ? 'on' : ''} onClick={() => onChange(tab.id)}>
+        <button
+          key={tab.id}
+          id={tabId(idPrefix, tab.id)}
+          role="tab"
+          type="button"
+          aria-selected={tab.id === active}
+          aria-controls={panelId(idPrefix)}
+          tabIndex={tab.id === active ? 0 : -1}
+          className={tab.id === active ? 'on' : ''}
+          onClick={() => onChange(tab.id)}
+        >
           {tab.label}
         </button>
       ))}
@@ -118,7 +164,11 @@ export function Tabs<K extends string>({ tabs, active, onChange }: { tabs: TabDe
 
 export function ConnBadge({ status }: { status: ConnStatus }) {
   const t = useT();
-  return <span className={`conn conn-${status}`}>{t(`conn.${status}`)}</span>;
+  return (
+    <span className={`conn conn-${status}`} role="status" aria-live="polite">
+      {t(`conn.${status}`)}
+    </span>
+  );
 }
 
 export function Swatch({ color }: { color: string }) {
@@ -129,12 +179,18 @@ export function Empty({ children }: { children: ReactNode }) {
   return <p className="empty">{children}</p>;
 }
 
-/** Prominent banner on every staff/caster page of a sandbox (rehearsal) event. */
-export function RehearsalBanner() {
-  const t = useT();
+/** Prominent banner on every staff/caster page of a sandbox (rehearsal) event, with the time left. */
+export function RehearsalBanner({ expiresAt }: { expiresAt?: number | null }) {
+  const { t, lang } = useI18n();
+  const now = useNow(30_000, !!expiresAt);
   return (
     <div className="rehearsal" role="note">
       <strong>{t('rehearsal.banner')}</strong>
+      {expiresAt ? (
+        <span className="rehearsal-expiry" title={fmtDateTime(expiresAt, lang)}>
+          {t('rehearsal.expiresIn', { t: fmtRemaining(expiresAt, now, lang), at: fmtDateTime(expiresAt, lang) })}
+        </span>
+      ) : null}
       <span className="rehearsal-note">{t('rehearsal.note')}</span>
     </div>
   );

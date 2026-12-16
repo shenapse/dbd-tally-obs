@@ -90,9 +90,9 @@ export function HalfPanel({ m, game, half, canEdit, active, onFocus }: Props) {
                 </div>
                 {defs.map((d) =>
                   d.kind === 'time' ? (
-                    <TimePad key={d.id} def={d} half={h} halfRef={ref} canEdit={canEdit} label={text(d.label, lang)} />
+                    <TimePad key={d.id} def={d} half={h} halfRef={ref} canEdit={canEdit} label={text(d.label, lang)} team={sideName(s.state, m, side, lang, side.toUpperCase())} />
                   ) : (
-                    <CountPad key={d.id} def={d} half={h} halfRef={ref} canEdit={canEdit} label={text(d.label, lang)} />
+                    <CountPad key={d.id} def={d} half={h} halfRef={ref} canEdit={canEdit} label={text(d.label, lang)} team={sideName(s.state, m, side, lang, side.toUpperCase())} />
                   ),
                 )}
               </div>
@@ -110,9 +110,11 @@ interface PadProps {
   halfRef: HalfRef;
   canEdit: boolean;
   label: string;
+  /** Team credited with this pad (accessible names only). */
+  team: string;
 }
 
-function CountPad({ def, half, halfRef, canEdit, label }: PadProps) {
+function CountPad({ def, half, halfRef, canEdit, label, team }: PadProps) {
   const s = useStream();
   const v = half.values[def.id] ?? 0;
   const inc = (delta: number) => {
@@ -125,15 +127,19 @@ function CountPad({ def, half, halfRef, canEdit, label }: PadProps) {
         {label} <span className="muted small">/ {def.max}</span>
       </div>
       <div className="pad-row">
-        <button type="button" className="pad-btn minus" disabled={!canEdit || v <= def.min} onClick={() => inc(-1)} aria-label={`${label} −1`}>
+        <button type="button" className="pad-btn minus" disabled={!canEdit || v <= def.min} onClick={() => inc(-1)} aria-label={`${label} (${team}) −1`}>
           −
         </button>
-        <div className="pad-value mono">{v}</div>
-        <button type="button" className="pad-btn plus" disabled={!canEdit || v >= def.max} onClick={() => inc(1)} aria-label={`${label} +1`}>
+        <div className="pad-value mono" role="status" aria-live="polite">
+          <span className="sr-only">{`${label} (${team}): `}</span>
+          {v}
+        </div>
+        <button type="button" className="pad-btn plus" disabled={!canEdit || v >= def.max} onClick={() => inc(1)} aria-label={`${label} (${team}) +1`}>
           +
         </button>
       </div>
       <SetField
+        label={`${label} (${team})`}
         canEdit={canEdit}
         placeholder={String(v)}
         parse={(x) => {
@@ -147,7 +153,7 @@ function CountPad({ def, half, halfRef, canEdit, label }: PadProps) {
   );
 }
 
-function TimePad({ def, half, halfRef, canEdit, label }: PadProps) {
+function TimePad({ def, half, halfRef, canEdit, label, team }: PadProps) {
   const { t } = useI18n();
   const s = useStream();
   const running = isTimerRunning(half, def.id);
@@ -165,10 +171,17 @@ function TimePad({ def, half, halfRef, canEdit, label }: PadProps) {
       <div className="pad-row">
         <div className={`pad-value mono time ${running ? 'running' : ''}`}>{formatMs(v)}</div>
       </div>
-      <button type="button" className={`pad-btn wide ${running ? 'stop' : 'start'}`} disabled={!canEdit} onClick={toggle}>
+      <button
+        type="button"
+        className={`pad-btn wide ${running ? 'stop' : 'start'}`}
+        disabled={!canEdit}
+        onClick={toggle}
+        aria-label={`${label} (${team}): ${running ? t('input.stop') : t('input.start')}`}
+      >
         {running ? t('input.stop') : t('input.start')}
       </button>
       <SetField
+        label={`${label} (${team})`}
         canEdit={canEdit && !running}
         placeholder="m:ss.cc"
         parse={(x) => {
@@ -183,6 +196,7 @@ function TimePad({ def, half, halfRef, canEdit, label }: PadProps) {
 }
 
 function SetField({
+  label,
   canEdit,
   placeholder,
   parse,
@@ -190,6 +204,7 @@ function SetField({
   badMsg,
   inputMode,
 }: {
+  label: string;
   canEdit: boolean;
   placeholder: string;
   parse: (s: string) => number | null;
@@ -211,8 +226,15 @@ function SetField({
   };
   return (
     <form className="set-field" onSubmit={submit}>
-      <input value={v} disabled={!canEdit} placeholder={placeholder} inputMode={inputMode} onChange={(e) => setV(e.target.value)} />
-      <button className="btn-sm" disabled={!canEdit || !v.trim()}>
+      <input
+        value={v}
+        disabled={!canEdit}
+        placeholder={placeholder}
+        inputMode={inputMode}
+        aria-label={t('input.setValue', { label })}
+        onChange={(e) => setV(e.target.value)}
+      />
+      <button className="btn-sm" disabled={!canEdit || !v.trim()} aria-label={`${t('input.set')}: ${label}`}>
         {t('input.set')}
       </button>
     </form>

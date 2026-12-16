@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useI18n, type MessageKey } from '../i18n';
 import { EventPage } from '../components/EventPage';
-import { Tabs } from '../components/common';
+import { panelId, tabId, Tabs } from '../components/common';
+import { TextsTab } from '../components/Texts';
 import { InputConsole } from './input/InputConsole';
 import { Bracket } from './staff/Bracket';
 import { EventSettings } from './staff/EventSettings';
@@ -12,9 +13,9 @@ import { Results } from './staff/Results';
 import { Stages } from './staff/Stages';
 import { Teams } from './staff/Teams';
 
-type TabId = 'settings' | 'links' | 'teams' | 'stages' | 'groups' | 'bracket' | 'matchups' | 'results' | 'input';
+type TabId = 'settings' | 'links' | 'teams' | 'stages' | 'groups' | 'bracket' | 'matchups' | 'results' | 'input' | 'texts';
 
-const OPERATOR_TABS: TabId[] = ['teams', 'stages', 'groups', 'bracket', 'matchups', 'results', 'input'];
+const OPERATOR_TABS: TabId[] = ['teams', 'stages', 'groups', 'bracket', 'matchups', 'results', 'input', 'texts'];
 const ORGANIZER_TABS: TabId[] = ['settings', 'links', ...OPERATOR_TABS];
 
 const VIEWS: Record<TabId, () => React.JSX.Element> = {
@@ -27,6 +28,7 @@ const VIEWS: Record<TabId, () => React.JSX.Element> = {
   matchups: Matchups,
   results: Results,
   input: InputConsole,
+  texts: TextsTab,
 };
 
 function TabbedStaff({ tabs, storageKey }: { tabs: TabId[]; storageKey: string }) {
@@ -42,8 +44,8 @@ function TabbedStaff({ tabs, storageKey }: { tabs: TabId[]; storageKey: string }
   const View = VIEWS[tab];
   return (
     <>
-      <Tabs tabs={tabs.map((id) => ({ id, label: t(`tab.${id}` as MessageKey) }))} active={tab} onChange={choose} />
-      <main className="content">
+      <Tabs tabs={tabs.map((id) => ({ id, label: t(`tab.${id}` as MessageKey) }))} active={tab} onChange={choose} label={t('a11y.sections')} />
+      <main className="content" id={panelId('main')} role="tabpanel" aria-labelledby={tabId('main', tab)}>
         <View />
       </main>
     </>
