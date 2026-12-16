@@ -49,6 +49,10 @@ export function describeEntry(e: LogEntry, state: TournamentState, proj: Project
       return T('desc.game.setMap', { game: e.payload.game + 1, map: e.payload.map || '—' });
     case 'game.declareWinner':
       return T('desc.game.declareWinner', { game: e.payload.game + 1, team: ab(state.matchups[e.payload.matchupId], e.payload.winner) });
+    case 'matchup.setLive':
+      return e.payload.live
+        ? T('desc.matchup.setLive', { game: e.payload.live.game + 1, half: e.payload.live.half + 1 })
+        : T('desc.matchup.clearLive');
     case 'matchup.declareWinner':
       return T('desc.matchup.declareWinner', { team: ab(state.matchups[e.payload.matchupId], e.payload.winner) });
     case 'stage.declareResults':

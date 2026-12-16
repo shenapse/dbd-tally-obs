@@ -40,7 +40,9 @@ export function History({ m, canUndo, actorLabel }: { m: Matchup; canUndo: boole
               <li key={e.seq} className={`${active ? '' : 'inactive'} ${isRevoke ? 'meta' : ''}`}>
                 <span className="mono muted">#{e.seq}</span>
                 <span className="mono muted">{fmtTime(e.ts, lang)}</span>
-                <span className="muted actor">{actorLabel(e.actor)}</span>
+                <span className="muted actor" title={actorLabel(e.actor)}>
+                  {actorLabel(e.actor)}
+                </span>
                 <span className="desc">{describeEntry(e, s.state, p, lang)}</span>
                 {!isRevoke && canUndo && (
                   <span className="hist-actions">

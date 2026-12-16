@@ -17,9 +17,14 @@ export function Landing() {
         <p className="lead">{t('app.tagline')}</p>
         <p>{t('landing.body')}</p>
         <p className="muted">{t('landing.howto')}</p>
-        <Link className="btn btn-primary" to="/admin">
-          {t('landing.admin')}
-        </Link>
+        <div className="row wrap">
+          <Link className="btn btn-primary" to="/admin">
+            {t('landing.admin')}
+          </Link>
+          <Link className="btn" to="/docs/api">
+            {t('landing.apiDocs')}
+          </Link>
+        </div>
       </main>
     </div>
   );

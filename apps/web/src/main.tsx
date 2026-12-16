@@ -4,6 +4,7 @@ import { BrowserRouter, Route, Routes } from 'react-router';
 import { I18nProvider } from './i18n';
 import { ToastProvider } from './lib/toast';
 import { Admin } from './pages/Admin';
+import { ApiDocs } from './pages/ApiDocs';
 import { CasterPage } from './pages/CasterPage';
 import { Landing } from './pages/Landing';
 import { OverlayPage } from './pages/OverlayPage';
@@ -15,6 +16,7 @@ function App() {
     <Routes>
       <Route path="/" element={<Landing />} />
       <Route path="/admin" element={<Admin />} />
+      <Route path="/docs/api" element={<ApiDocs />} />
       <Route path="/e/:eventId/organizer" element={<OrganizerPage />} />
       <Route path="/e/:eventId/operator" element={<OperatorPage />} />
       <Route path="/e/:eventId/input" element={<InputPage />} />

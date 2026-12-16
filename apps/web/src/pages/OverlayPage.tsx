@@ -20,7 +20,7 @@ export function OverlayPage() {
 
 function OverlayConnected({ eventId, secret }: { eventId: string; secret: string }) {
   const stream = useEventStream(eventId, secret);
-  if (stream.status === 'unauthorized' || (stream.me && stream.me.role !== 'caster')) return null;
+  if (stream.status === 'unauthorized' || stream.status === 'expired' || (stream.me && stream.me.role !== 'caster')) return null;
   return (
     <div className="ov-page">
       <LiveOverlay stream={stream} />

@@ -71,19 +71,6 @@ export function metricLabel(state: TournamentState, id: string, lang: Lang): str
   return d ? text(d.label, lang) : id;
 }
 
-/** Current game index: the first game without a declared winner, else the last game. */
-export function currentGameIndex(m: Matchup): number {
-  const i = m.games.findIndex((g) => g.declaredWinner === null);
-  return i >= 0 ? i : Math.max(0, m.games.length - 1);
-}
-
-/** Current half of a game: the second half once it has any data, else the first. */
-export function currentHalfIndex(m: Matchup, game: number): 0 | 1 {
-  const h = m.games[game]?.halves[1];
-  if (!h) return 0;
-  return Object.keys(h.values).length > 0 || Object.keys(h.timers).length > 0 ? 1 : 0;
-}
-
 export function fmtTime(ts: number, lang: Lang): string {
   return new Date(ts).toLocaleTimeString(lang === 'ja' ? 'ja-JP' : 'en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }

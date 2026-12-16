@@ -26,7 +26,7 @@ export function Matchups() {
   };
 
   const toConfig = (id: string): MatchupConfig => {
-    const { overrides: _o, games: _g, declaredWinner: _d, ...cfg } = structuredClone(s.state.matchups[id]!);
+    const { overrides: _o, games: _g, declaredWinner: _d, live: _l, ...cfg } = structuredClone(s.state.matchups[id]!);
     return cfg;
   };
 

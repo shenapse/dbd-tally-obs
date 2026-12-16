@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import {
   creditedSide,
+  currentGameHalf,
   groupsOfStage,
   groupStandings,
   isTimerRunning,
@@ -19,7 +20,8 @@ import {
   type TournamentState,
 } from '@dto/core';
 import { translate, type MessageKey } from '../i18n';
-import { currentGameIndex, currentHalfIndex, formatMetric, sideColor, sideName, teamName } from '../lib/format';
+import { doubleElimSections, hasDoubleElimLayout, roundColumns } from '../lib/bracket';
+import { formatMetric, sideColor, sideName, teamName } from '../lib/format';
 
 export interface SceneProps {
   state: TournamentState;
@@ -60,7 +62,7 @@ export function SceneView(props: SceneProps) {
   }
   return (
     <div className="ov-root" style={style} lang={cs.lang}>
-      {state.config.sandbox && <div className="ov-rehearsal">{tr(cs.lang, 'auth.rehearsal')}</div>}
+      {state.config.sandbox && <div className="ov-rehearsal">{tr(cs.lang, 'rehearsal.badge')}</div>}
       {body}
     </div>
   );
@@ -82,8 +84,7 @@ function Scoreboard(props: SceneProps) {
   const lang = cs.lang;
   if (!m) return null;
   const sc = seriesScore(m);
-  const gi = currentGameIndex(m);
-  const hi = currentHalfIndex(m, gi);
+  const { game: gi, half: hi } = currentGameHalf(m);
   const half = m.games[gi]?.halves[hi];
   const metrics = metricsFor(state.config);
   const logo = state.config.theme.logoUrl;
@@ -143,7 +144,7 @@ function MetricChip({ def, value, running, lang }: { def: MetricDef; value: numb
 
 function resultGameIndex(m: Matchup): number {
   for (let i = m.games.length - 1; i >= 0; i--) if (m.games[i]!.declaredWinner !== null) return i;
-  return currentGameIndex(m);
+  return currentGameHalf(m).game;
 }
 
 function GameResult(props: SceneProps) {
@@ -322,34 +323,116 @@ function BracketScene({ state, cs }: SceneProps) {
   const sid = focusStageId(state, cs);
   if (!sid) return <NoMatchup lang={lang} />;
   const ms = sortedMatchups(state, sid);
-  const rounds = new Map<number, Matchup[]>();
-  for (const m of ms) rounds.set(m.round ?? 0, [...(rounds.get(m.round ?? 0) ?? []), m]);
-  const keys = [...rounds.keys()].sort((a, b) => a - b);
+  const title = text(state.stages[sid]?.label, lang);
+  if (state.stages[sid]?.kind === 'double_elim') {
+    const sec = doubleElimSections(ms);
+    if (hasDoubleElimLayout(sec)) return <DoubleElimBracket state={state} cs={cs} title={title} sec={sec} />;
+  }
   return (
     <div className="ov-panel br">
-      <div className="ov-panel-title">{text(state.stages[sid]?.label, lang)}</div>
+      <div className="ov-panel-title">{title}</div>
       <div className="br-cols">
-        {keys.map((r) => (
-          <div key={r} className="br-col">
-            <div className="br-round">{rounds.get(r)![0] ? matchupContext(state, rounds.get(r)![0]!, lang) : ''}</div>
+        {roundColumns(ms).map((col, i) => (
+          <div key={i} className="br-col">
+            <div className="br-round">{matchupContext(state, col[0]!, lang)}</div>
             <div className="br-col-items">
-              {rounds.get(r)!.map((m) => {
-                const sc = seriesScore(m);
-                return (
-                  <div key={m.id} className={`br-card ${m.id === cs.matchupId ? 'live' : ''}`}>
-                    {(['a', 'b'] as const).map((s) => (
-                      <div key={s} className={`br-slot ${m.declaredWinner === s ? 'win' : m.declaredWinner ? 'lose' : ''}`}>
-                        <span className="ov-dot" style={{ background: sideColor(state, m, s, '#555') }} />
-                        <span className="br-name">{sideName(state, m, s, lang, tr(lang, 'common.tbd'))}</span>
-                        <span className="br-score">{s === 'a' ? sc.a : sc.b}</span>
-                      </div>
-                    ))}
-                  </div>
-                );
-              })}
+              {col.map((m) => (
+                <BracketCard key={m.id} state={state} cs={cs} m={m} />
+              ))}
             </div>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+function BracketCard({ state, cs, m }: { state: TournamentState; cs: CasterState; m: Matchup }) {
+  const lang = cs.lang;
+  const sc = seriesScore(m);
+  return (
+    <div className={`br-card ${m.id === cs.matchupId ? 'live' : ''}`}>
+      {(['a', 'b'] as const).map((s) => (
+        <div key={s} className={`br-slot ${m.declaredWinner === s ? 'win' : m.declaredWinner ? 'lose' : ''}`}>
+          <span className="ov-dot" style={{ background: sideColor(state, m, s, '#555') }} />
+          <span className="br-name">{sideName(state, m, s, lang, tr(lang, 'common.tbd'))}</span>
+          <span className="br-score">{s === 'a' ? sc.a : sc.b}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Content height (px) shared by the upper and lower sections of a double-elimination overlay. */
+const DE_HEIGHT = 870;
+/** Per-section chrome: section title + round labels. */
+const DE_SECTION_CHROME = 64;
+
+/**
+ * Double elimination on one 1920×1080 frame: upper bracket above the lower bracket (same column
+ * width), grand final (+ reset) and any other matchups in a column on the right. Card height is
+ * shared by both sections and scales with the busiest column, so 8–16 teams stay legible.
+ */
+function DoubleElimBracket({ state, cs, title, sec }: { state: TournamentState; cs: CasterState; title: string; sec: ReturnType<typeof doubleElimSections> }) {
+  const lang = cs.lang;
+  const maxCol = (cols: Matchup[][]) => cols.reduce((n, c) => Math.max(n, c.length), 0);
+  const u = maxCol(sec.upper);
+  const l = maxCol(sec.lower);
+  const sections = (u ? 1 : 0) + (l ? 1 : 0);
+  const unit = (DE_HEIGHT - sections * DE_SECTION_CHROME) / Math.max(1, u + l);
+  const slotH = Math.max(14, Math.min(46, (unit - 10) / 2));
+  const style = {
+    '--slot-h': `${slotH}px`,
+    '--slot-fs': `${Math.round(Math.max(13, Math.min(26, slotH * 0.6)))}px`,
+    '--cols': Math.max(sec.upper.length, sec.lower.length, 1),
+  } as CSSProperties;
+  const part = (label: string, cols: Matchup[][], count: number) =>
+    cols.length > 0 && (
+      <div className="brde-section" style={{ height: DE_SECTION_CHROME + unit * count }}>
+        <div className="brde-title">{label}</div>
+        <div className="brde-cols">
+          {cols.map((col, i) => (
+            <div key={i} className="br-col">
+              <div className="br-round">{matchupContext(state, col[0]!, lang)}</div>
+              <div className="br-col-items">
+                {col.map((m) => (
+                  <BracketCard key={m.id} state={state} cs={cs} m={m} />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  return (
+    <div className="ov-panel br brde" style={style}>
+      <div className="ov-panel-title">{title}</div>
+      <div className="brde-body">
+        <div className="brde-main">
+          {part(tr(lang, 'bracket.upper'), sec.upper, u)}
+          {part(tr(lang, 'bracket.lower'), sec.lower, l)}
+        </div>
+        <div className="brde-side">
+          {sec.final.length > 0 && (
+            <div className="brde-final">
+              <div className="brde-title">{tr(lang, 'bracket.grandFinal')}</div>
+              {sec.final.map((m) => (
+                <div key={m.id}>
+                  <div className="br-round">{matchupContext(state, m, lang)}</div>
+                  <BracketCard state={state} cs={cs} m={m} />
+                </div>
+              ))}
+            </div>
+          )}
+          {sec.other.length > 0 && (
+            <div className="brde-other">
+              <div className="brde-title">{tr(lang, 'bracket.other')}</div>
+              {sec.other.slice(0, 4).map((m) => (
+                <BracketCard key={m.id} state={state} cs={cs} m={m} />
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

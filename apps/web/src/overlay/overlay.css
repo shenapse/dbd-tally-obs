@@ -13,7 +13,8 @@ html.overlay-mode, html.overlay-mode body, html.overlay-mode #root { background:
   font-family: 'Inter', system-ui, 'Hiragino Sans', 'Noto Sans JP', 'Yu Gothic UI', sans-serif;
   font-variant-numeric: tabular-nums;
 }
-.ov-rehearsal { position: absolute; top: 0; right: 0; background: #b45309; color: #fff; font-weight: 800; padding: 6px 18px; font-size: 22px; letter-spacing: 0.12em; }
+/* Rehearsal (sandbox) tag: small, top-left, so nobody mistakes a test overlay for the live one. */
+.ov-rehearsal { position: absolute; top: 10px; left: 10px; z-index: 5; background: rgba(180, 83, 9, 0.85); color: #fff; font-weight: 800; padding: 3px 10px; font-size: 15px; letter-spacing: 0.1em; border-radius: 4px; }
 .ov-empty { position: absolute; bottom: 60px; left: 60px; background: var(--ov-bg); padding: 14px 24px; border-radius: 10px; font-size: 26px; opacity: 0.85; }
 .ov-dot { display: inline-block; width: 18px; height: 18px; border-radius: 4px; margin-right: 12px; vertical-align: -2px; }
 
@@ -85,3 +86,23 @@ html.overlay-mode, html.overlay-mode body, html.overlay-mode #root { background:
 .br-slot.lose { opacity: 0.5; }
 .br-name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .br-score { font-weight: 800; margin-left: 12px; }
+
+/* ---- double elimination: full frame, upper over lower, grand final on the right ---- */
+.brde { width: 1840px; height: 1020px; min-width: 0; padding: 22px 32px 24px; display: flex; flex-direction: column; }
+.brde .ov-panel-title { font-size: 36px; line-height: 1.1; }
+.brde-body { flex: 1; display: grid; grid-template-columns: 1fr 360px; gap: 32px; min-height: 0; }
+.brde-main { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+.brde-section { display: flex; flex-direction: column; min-height: 0; }
+.brde-title { font-size: 20px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ov-primary); height: 30px; line-height: 30px; }
+.brde-cols { flex: 1; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 18px; min-height: 0; }
+.brde .br-round { font-size: 15px; height: 22px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brde .br-col { min-width: 0; }
+.brde .br-col-items { gap: 6px; }
+.brde-main .br-slot { height: var(--slot-h); padding: 0 10px; font-size: var(--slot-fs); }
+.brde-main .ov-dot { width: 12px; height: 12px; margin-right: 8px; }
+.brde-side { display: flex; flex-direction: column; justify-content: center; gap: 28px; min-width: 0; }
+.brde-final { display: flex; flex-direction: column; gap: 10px; }
+.brde-final .br-slot { font-size: 28px; padding: 12px 14px; }
+.brde-final .br-round { font-size: 17px; height: auto; }
+.brde-other { display: flex; flex-direction: column; gap: 8px; }
+.brde-other .br-slot { font-size: 18px; padding: 6px 10px; }

@@ -128,3 +128,27 @@ export function Swatch({ color }: { color: string }) {
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="empty">{children}</p>;
 }
+
+/** Prominent banner on every staff/caster page of a sandbox (rehearsal) event. */
+export function RehearsalBanner() {
+  const t = useT();
+  return (
+    <div className="rehearsal" role="note">
+      <strong>{t('rehearsal.banner')}</strong>
+      <span className="rehearsal-note">{t('rehearsal.note')}</span>
+    </div>
+  );
+}
+
+/** Full-page notice for a rehearsal event past its expiry (server answered 410 `expired`). */
+export function ExpiredNotice() {
+  const t = useT();
+  return (
+    <main className="expired">
+      <div className="card stack">
+        <h1>{t('expired.title')}</h1>
+        <p className="muted">{t('expired.body')}</p>
+      </div>
+    </main>
+  );
+}

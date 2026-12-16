@@ -1,5 +1,15 @@
-import { useState, type FormEvent } from 'react';
-import { linkUrl, type I18nText, type Mode, type RegistryEntry } from '@dto/core';
+import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { Link } from 'react-router';
+import {
+  EXPORT_FORMAT,
+  linkUrl,
+  REHEARSAL_DEFAULT_TTL_HOURS,
+  REHEARSAL_MAX_TTL_HOURS,
+  type ExportFile,
+  type I18nText,
+  type Mode,
+  type RegistryEntry,
+} from '@dto/core';
 import { useI18n } from '../i18n';
 import { adminApi } from '../lib/api';
 import { cleanI18n, emptyI18n, fmtDateTime } from '../lib/format';
@@ -55,7 +65,12 @@ export function Admin() {
           <span className="brand-app">{t('app.name')}</span>
           <span className="brand-event">{t('admin.title')}</span>
         </div>
-        <LangToggle />
+        <div className="topbar-right">
+          <Link to="/docs/api" className="small">
+            {t('admin.apiDocs')}
+          </Link>
+          <LangToggle />
+        </div>
       </header>
       <main className="stack">
         <section className="card">
@@ -97,6 +112,8 @@ export function Admin() {
           )}
         </section>
 
+        <ImportEvent adminKey={key} onImported={load} />
+
         {events && (
           <section className="card">
             <h2>{t('admin.events')}</h2>
@@ -110,17 +127,38 @@ export function Admin() {
                     <th>{t('admin.mode')}</th>
                     <th>{t('common.id')}</th>
                     <th>{t('admin.createdAt')}</th>
+                    <th>{t('admin.source')}</th>
+                    <th>{t('admin.expires')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {events.map((ev) => (
                     <tr key={ev.id}>
                       <td>
-                        {ev.name} {ev.sandbox && <span className="tag">sandbox</span>}
+                        {ev.name} {ev.sandbox && <span className="tag tag-warn">{t('admin.rehearsal')}</span>}
                       </td>
                       <td>{ev.mode}</td>
                       <td className="mono small">{ev.id}</td>
                       <td>{fmtDateTime(ev.createdAt, lang)}</td>
+                      <td className="small">
+                        {ev.sandboxOf ? (
+                          <span title={ev.sandboxOf}>
+                            {events.find((x) => x.id === ev.sandboxOf)?.name ?? <span className="mono">{ev.sandboxOf.slice(0, 8)}…</span>}
+                          </span>
+                        ) : (
+                          ''
+                        )}
+                      </td>
+                      <td className="small">
+                        {ev.expiresAt ? (
+                          <>
+                            {fmtDateTime(ev.expiresAt, lang)}{' '}
+                            {ev.expiresAt < Date.now() && <span className="tag tag-danger">{t('admin.expired')}</span>}
+                          </>
+                        ) : (
+                          ''
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -130,5 +168,88 @@ export function Admin() {
         )}
       </main>
     </div>
+  );
+}
+
+/** POST /api/admin/import from an export file picked on disk. */
+function ImportEvent({ adminKey, onImported }: { adminKey: string; onImported: () => void }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [file, setFile] = useState<ExportFile | null>(null);
+  const [sandbox, setSandbox] = useState(false);
+  const [ttl, setTtl] = useState(REHEARSAL_DEFAULT_TTL_HOURS);
+  const [busy, setBusy] = useState(false);
+  const [created, setCreated] = useState<string | null>(null);
+
+  const pick = async (e: ChangeEvent<HTMLInputElement>) => {
+    setFile(null);
+    setCreated(null);
+    const f = e.target.files?.[0];
+    if (!f) return;
+    try {
+      const data = JSON.parse(await f.text()) as Partial<ExportFile>;
+      if (data?.format !== EXPORT_FORMAT || !Array.isArray(data.entries) || !data.event) throw new Error('format');
+      setFile(data as ExportFile);
+      setSandbox(!!data.event.sandbox);
+    } catch {
+      toast.push('error', t('admin.importBadFile'));
+      e.target.value = '';
+    }
+  };
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!file) return;
+    setBusy(true);
+    try {
+      const ttlHours = Math.min(REHEARSAL_MAX_TTL_HOURS, Math.max(1, Math.round(ttl)));
+      const res = await adminApi.importEvent(adminKey, { file, ...(sandbox ? { sandbox: true, ttlHours } : {}) });
+      setCreated(linkUrl(location.origin, res.eventId, 'organizer', res.organizer.token));
+      onImported();
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card">
+      <h2>{t('admin.import')}</h2>
+      <p className="hint">{t('admin.importDesc')}</p>
+      <form onSubmit={submit} className="stack">
+        <Field label={t('admin.importFile')}>
+          <input type="file" accept="application/json,.json" onChange={pick} />
+        </Field>
+        {file && (
+          <p className="muted small">
+            {t('admin.importSummary', { name: file.event.name.primary, entries: file.entries.length, links: file.links.length })}
+          </p>
+        )}
+        <div className="row wrap">
+          <label className="check self-end">
+            <input type="checkbox" checked={sandbox} onChange={(e) => setSandbox(e.target.checked)} />
+            {t('admin.importSandbox')}
+          </label>
+          {sandbox && (
+            <Field label={t('admin.importTtl')}>
+              <input type="number" min={1} max={REHEARSAL_MAX_TTL_HOURS} value={ttl} onChange={(e) => setTtl(Number(e.target.value))} />
+            </Field>
+          )}
+        </div>
+        <div>
+          <button className="btn-primary" disabled={!adminKey || !file || busy}>
+            {t('admin.import')}
+          </button>
+        </div>
+      </form>
+      {created && (
+        <div className="notice success stack">
+          <p>{t('admin.imported')}</p>
+          <UrlBox label={t('admin.organizerLink')} url={created} />
+          <p className="hint">{t('admin.importedLinks')}</p>
+        </div>
+      )}
+    </section>
   );
 }

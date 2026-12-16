@@ -24,7 +24,7 @@ export function useClaims() {
 
   const claim = async (matchupId: string, force = false) => {
     const held = claimOf(matchupId);
-    if (force && held && !confirm(t('input.confirmForce', { name: held.label }))) return;
+    if (force && held && !confirm(t('input.confirmForce', { name: holderLabel(held) }))) return;
     try {
       s.setClaims((await s.api.claim({ matchupId, ...(force ? { force: true } : {}) })).claims);
     } catch (e) {
@@ -38,8 +38,18 @@ export function useClaims() {
       toast.error(e);
     }
   };
-  const actorLabel = (linkId: string) => (linkId === myId ? t('common.you') : (labels.current.get(linkId) ?? linkId.slice(0, 6)));
-  return { claimOf, holds, claim, release, isOp, myId, actorLabel };
+  /** "Label (Role)" from GET /actors; falls back to claim labels, then a short link id. */
+  const actorLabel = (linkId: string) => {
+    if (linkId === myId) return t('common.you');
+    const a = s.actors.get(linkId);
+    if (a) return `${a.label} (${t(`role.${a.role}`)})`;
+    return labels.current.get(linkId) ?? linkId.slice(0, 6);
+  };
+  function holderLabel(c: ClaimInfo): string {
+    const a = s.actors.get(c.linkId);
+    return a ? `${c.label || a.label} (${t(`role.${a.role}`)})` : c.label;
+  }
+  return { claimOf, holds, claim, release, isOp, myId, actorLabel, holderLabel };
 }
 
 export type Claims = ReturnType<typeof useClaims>;
@@ -71,7 +81,7 @@ export function ClaimBadge({ matchupId, claims }: { matchupId: string; claims: C
   const held = claims.claimOf(matchupId);
   if (!held) return <span className="tag">{t('input.free')}</span>;
   if (held.linkId === claims.myId) return <span className="tag tag-ok">{t('input.mine')}</span>;
-  return <span className="tag tag-warn">{t('input.heldBy', { name: held.label })}</span>;
+  return <span className="tag tag-warn">{t('input.heldBy', { name: claims.holderLabel(held) })}</span>;
 }
 
 export function InputConsole() {
@@ -111,6 +121,7 @@ export function InputConsole() {
                   </span>
                 </button>
                 <div className="row tight">
+                  {m.live && !m.declaredWinner && <span className="tag tag-live-static">● {t('live.onAir')}</span>}
                   <ClaimBadge matchupId={m.id} claims={claims} />
                   <ClaimControls matchupId={m.id} claims={claims} />
                 </div>

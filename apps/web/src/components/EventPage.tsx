@@ -5,7 +5,7 @@ import { useI18n } from '../i18n';
 import { useHashSecret } from '../lib/hashAuth';
 import { StreamProvider } from '../lib/streamContext';
 import { useEventStream, type EventStream } from '../lib/useEventStream';
-import { ConnBadge, LangToggle } from './common';
+import { ConnBadge, ExpiredNotice, LangToggle, RehearsalBanner } from './common';
 
 /** Resolves :eventId and the #t= secret, opens the event stream and renders the staff chrome. */
 export function EventPage({
@@ -58,7 +58,7 @@ function Connected({
   return (
     <StreamProvider stream={stream}>
       <div className="page">
-        {stream.state.config.sandbox && <div className="rehearsal">{t('auth.rehearsal')}</div>}
+        {stream.state.config.sandbox && stream.status !== 'expired' && <RehearsalBanner />}
         <header className="topbar">
           <div className="brand">
             <span className="brand-app">{t('app.name')}</span>
@@ -72,7 +72,9 @@ function Connected({
             <LangToggle />
           </div>
         </header>
-        {stream.status === 'unauthorized' ? (
+        {stream.status === 'expired' ? (
+          <ExpiredNotice />
+        ) : stream.status === 'unauthorized' ? (
           <p className="notice error">{t('conn.unauthorized')}</p>
         ) : !stream.me ? (
           <p className="muted padded">{t('common.loading')}</p>

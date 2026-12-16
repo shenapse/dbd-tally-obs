@@ -5,6 +5,7 @@ import { cleanI18n } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
 import { useToast } from '../../lib/toast';
 import { Field, I18nTextField } from '../../components/common';
+import { ExportPanel, RehearsalPanel } from './EventTools';
 
 type Draft = Omit<EventConfig, 'sandbox'>;
 
@@ -56,106 +57,110 @@ export function EventSettings() {
   const scale = (m: MetricDef) => (isTime(m) ? 1000 : 1);
 
   return (
-    <form className="stack" onSubmit={save}>
-      <section className="card stack">
-        <I18nTextField label={t('settings.name')} value={draft.name} onChange={(name) => update({ name })} />
-        <div className="row wrap">
-          <Field label={t('settings.mode')}>
-            <select value={draft.mode} onChange={(e) => update({ mode: e.target.value as Mode })}>
-              <option value="1v4">1v4</option>
-              <option value="1v1">1v1</option>
-            </select>
-          </Field>
-          <Field label={t('settings.defaultBestOf')}>
-            <input type="number" min={1} max={9} value={draft.defaultBestOf} onChange={(e) => update({ defaultBestOf: Number(e.target.value) })} />
-          </Field>
-        </div>
-        {draft.mode !== s.state.config.mode && <p className="notice warn">{t('settings.modeWarn')}</p>}
-      </section>
-
-      <section className="card stack">
-        <h3>{t('settings.theme')}</h3>
-        <div className="row wrap">
-          <Field label={t('settings.themePrimary')}>
-            <input type="color" value={draft.theme.primary} onChange={(e) => update({ theme: { ...draft.theme, primary: e.target.value } })} />
-          </Field>
-          <Field label={t('settings.themeAccent')}>
-            <input type="color" value={draft.theme.accent} onChange={(e) => update({ theme: { ...draft.theme, accent: e.target.value } })} />
-          </Field>
-          <Field label={t('settings.logoUrl')} className="grow">
-            <input type="url" value={draft.theme.logoUrl ?? ''} onChange={(e) => update({ theme: { ...draft.theme, logoUrl: e.target.value } })} />
-          </Field>
-        </div>
-      </section>
-
-      <section className="card stack">
-        <h3>{t('settings.builtinMetrics')}</h3>
-        <ul className="chips">
-          {BUILTIN_METRICS[draft.mode].map((m) => (
-            <li key={m.id} className="chip">
-              {text(m.label, lang)} <span className="muted">({t(`side.${m.side}`)}, {m.min}–{isTime(m) ? `${m.max / 1000}s` : m.max})</span>
-            </li>
-          ))}
-        </ul>
-        <h3>{t('settings.customMetrics')}</h3>
-        {draft.customMetrics.map((m, i) => (
-          <div key={i} className="metric-row">
-            <div className="row wrap">
-              <Field label={t('common.id')}>
-                <input value={m.id} pattern="[A-Za-z0-9_-]{1,64}" required onChange={(e) => updateMetric(i, { id: e.target.value })} className="mono" />
-              </Field>
-              <Field label={t('settings.metricKind')}>
-                <select value={m.kind} onChange={(e) => updateMetric(i, { kind: e.target.value as MetricDef['kind'] })}>
-                  <option value="count">{t('metric.kind.count')}</option>
-                  <option value="time">{t('metric.kind.time')}</option>
-                </select>
-              </Field>
-              <Field label={t('settings.metricSide')}>
-                <select value={m.side} onChange={(e) => updateMetric(i, { side: e.target.value as MetricDef['side'] })}>
-                  <option value="killer">{t('side.killer')}</option>
-                  <option value="survivor">{t('side.survivor')}</option>
-                </select>
-              </Field>
-              <Field label={`${t('settings.min')} ${isTime(m) ? t('settings.seconds') : ''}`}>
-                <input type="number" min={0} step={isTime(m) ? 0.01 : 1} value={m.min / scale(m)} onChange={(e) => updateMetric(i, { min: Math.round(Number(e.target.value) * scale(m)) })} />
-              </Field>
-              <Field label={`${t('settings.max')} ${isTime(m) ? t('settings.seconds') : ''}`}>
-                <input type="number" min={0} step={isTime(m) ? 0.01 : 1} value={m.max / scale(m)} onChange={(e) => updateMetric(i, { max: Math.round(Number(e.target.value) * scale(m)) })} />
-              </Field>
-              <button type="button" className="btn-danger btn-sm self-end" onClick={() => update({ customMetrics: draft.customMetrics.filter((_, j) => j !== i) })}>
-                {t('common.remove')}
-              </button>
-            </div>
-            <I18nTextField label={t('common.label')} value={m.label} onChange={(label) => updateMetric(i, { label })} />
+    <div className="stack">
+      <form className="stack" onSubmit={save}>
+        <section className="card stack">
+          <I18nTextField label={t('settings.name')} value={draft.name} onChange={(name) => update({ name })} />
+          <div className="row wrap">
+            <Field label={t('settings.mode')}>
+              <select value={draft.mode} onChange={(e) => update({ mode: e.target.value as Mode })}>
+                <option value="1v4">1v4</option>
+                <option value="1v1">1v1</option>
+              </select>
+            </Field>
+            <Field label={t('settings.defaultBestOf')}>
+              <input type="number" min={1} max={9} value={draft.defaultBestOf} onChange={(e) => update({ defaultBestOf: Number(e.target.value) })} />
+            </Field>
           </div>
-        ))}
-        <div>
-          <button
-            type="button"
-            onClick={() =>
-              update({
-                customMetrics: [
-                  ...draft.customMetrics,
-                  { id: `m${draft.customMetrics.length + 1}`, label: { primary: '' }, kind: 'count', side: 'killer', min: 0, max: 99 },
-                ],
-              })
-            }
-          >
-            {t('settings.addMetric')}
-          </button>
-        </div>
-      </section>
+          {draft.mode !== s.state.config.mode && <p className="notice warn">{t('settings.modeWarn')}</p>}
+        </section>
 
-      <div className="sticky-actions">
-        <button className="btn-primary" disabled={!dirty}>
-          {t('common.save')}
-        </button>
-        {dirty && (
-          <button type="button" className="btn-ghost" onClick={() => setDirty(false)}>
-            {t('common.cancel')}
+        <section className="card stack">
+          <h3>{t('settings.theme')}</h3>
+          <div className="row wrap">
+            <Field label={t('settings.themePrimary')}>
+              <input type="color" value={draft.theme.primary} onChange={(e) => update({ theme: { ...draft.theme, primary: e.target.value } })} />
+            </Field>
+            <Field label={t('settings.themeAccent')}>
+              <input type="color" value={draft.theme.accent} onChange={(e) => update({ theme: { ...draft.theme, accent: e.target.value } })} />
+            </Field>
+            <Field label={t('settings.logoUrl')} className="grow">
+              <input type="url" value={draft.theme.logoUrl ?? ''} onChange={(e) => update({ theme: { ...draft.theme, logoUrl: e.target.value } })} />
+            </Field>
+          </div>
+        </section>
+
+        <section className="card stack">
+          <h3>{t('settings.builtinMetrics')}</h3>
+          <ul className="chips">
+            {BUILTIN_METRICS[draft.mode].map((m) => (
+              <li key={m.id} className="chip">
+                {text(m.label, lang)} <span className="muted">({t(`side.${m.side}`)}, {m.min}–{isTime(m) ? `${m.max / 1000}s` : m.max})</span>
+              </li>
+            ))}
+          </ul>
+          <h3>{t('settings.customMetrics')}</h3>
+          {draft.customMetrics.map((m, i) => (
+            <div key={i} className="metric-row">
+              <div className="row wrap">
+                <Field label={t('common.id')}>
+                  <input value={m.id} pattern="[A-Za-z0-9_-]{1,64}" required onChange={(e) => updateMetric(i, { id: e.target.value })} className="mono" />
+                </Field>
+                <Field label={t('settings.metricKind')}>
+                  <select value={m.kind} onChange={(e) => updateMetric(i, { kind: e.target.value as MetricDef['kind'] })}>
+                    <option value="count">{t('metric.kind.count')}</option>
+                    <option value="time">{t('metric.kind.time')}</option>
+                  </select>
+                </Field>
+                <Field label={t('settings.metricSide')}>
+                  <select value={m.side} onChange={(e) => updateMetric(i, { side: e.target.value as MetricDef['side'] })}>
+                    <option value="killer">{t('side.killer')}</option>
+                    <option value="survivor">{t('side.survivor')}</option>
+                  </select>
+                </Field>
+                <Field label={`${t('settings.min')} ${isTime(m) ? t('settings.seconds') : ''}`}>
+                  <input type="number" min={0} step={isTime(m) ? 0.01 : 1} value={m.min / scale(m)} onChange={(e) => updateMetric(i, { min: Math.round(Number(e.target.value) * scale(m)) })} />
+                </Field>
+                <Field label={`${t('settings.max')} ${isTime(m) ? t('settings.seconds') : ''}`}>
+                  <input type="number" min={0} step={isTime(m) ? 0.01 : 1} value={m.max / scale(m)} onChange={(e) => updateMetric(i, { max: Math.round(Number(e.target.value) * scale(m)) })} />
+                </Field>
+                <button type="button" className="btn-danger btn-sm self-end" onClick={() => update({ customMetrics: draft.customMetrics.filter((_, j) => j !== i) })}>
+                  {t('common.remove')}
+                </button>
+              </div>
+              <I18nTextField label={t('common.label')} value={m.label} onChange={(label) => updateMetric(i, { label })} />
+            </div>
+          ))}
+          <div>
+            <button
+              type="button"
+              onClick={() =>
+                update({
+                  customMetrics: [
+                    ...draft.customMetrics,
+                    { id: `m${draft.customMetrics.length + 1}`, label: { primary: '' }, kind: 'count', side: 'killer', min: 0, max: 99 },
+                  ],
+                })
+              }
+            >
+              {t('settings.addMetric')}
+            </button>
+          </div>
+        </section>
+
+        <div className="sticky-actions">
+          <button className="btn-primary" disabled={!dirty}>
+            {t('common.save')}
           </button>
-        )}
-      </div>
-    </form>
+          {dirty && (
+            <button type="button" className="btn-ghost" onClick={() => setDirty(false)}>
+              {t('common.cancel')}
+            </button>
+          )}
+        </div>
+      </form>
+      <ExportPanel />
+      <RehearsalPanel />
+    </div>
   );
 }

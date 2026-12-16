@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react';
-import { creditedSide, matchupContext, metricsFor, type GameWinner, type Matchup } from '@dto/core';
+import { creditedSide, currentGameHalf, matchupContext, metricsFor, type EventInput, type GameWinner, type Matchup } from '@dto/core';
 import { useI18n } from '../../i18n';
-import { currentGameIndex, currentHalfIndex, sideColor, sideName } from '../../lib/format';
+import { sideColor, sideName } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
 import { SeriesScore } from '../../components/MatchupBits';
 import { HalfPanel } from './HalfPanel';
 import { History } from './History';
 import { ClaimBadge, ClaimControls, type Claims } from './InputConsole';
+import { setLiveEvent, withLive } from './live';
 
 export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
   const { t, lang } = useI18n();
   const s = useStream();
-  const [game, setGame] = useState(() => currentGameIndex(m));
-  const [activeHalf, setActiveHalf] = useState<0 | 1>(() => currentHalfIndex(m, currentGameIndex(m)));
+  const [game, setGame] = useState(() => currentGameHalf(m).game);
+  const [activeHalf, setActiveHalf] = useState<0 | 1>(() => currentGameHalf(m).half);
+  const now = currentGameHalf(m);
   const canEdit = claims.holds(m.id);
   const g = m.games[Math.min(game, m.games.length - 1)];
   const gi = Math.min(game, m.games.length - 1);
@@ -33,12 +35,15 @@ export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
       e.preventDefault();
       const ref = { matchupId: m.id, game: gi, half: activeHalf };
       if (def.kind === 'time') {
-        void s.append([{ type: half.timers[def.id] !== undefined ? 'timer.stop' : 'timer.start', payload: { ref, metric: def.id } }]);
+        const running = half.timers[def.id] !== undefined;
+        const ev: EventInput = { type: running ? 'timer.stop' : 'timer.start', payload: { ref, metric: def.id } };
+        void s.append(running ? [ev] : withLive(s.state, ref, [ev]));
       } else {
         const delta = e.shiftKey ? -1 : 1;
         const cur = half.values[def.id] ?? 0;
         if (cur + delta < def.min || cur + delta > def.max) return;
-        void s.append([{ type: 'metric.inc', payload: { ref, metric: def.id, delta } }]);
+        const ev: EventInput = { type: 'metric.inc', payload: { ref, metric: def.id, delta } };
+        void s.append(delta > 0 ? withLive(s.state, ref, [ev]) : [ev]);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -64,12 +69,26 @@ export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
           <ClaimBadge matchupId={m.id} claims={claims} />
           <ClaimControls matchupId={m.id} claims={claims} />
         </div>
+        <div className="row wrap live-line">
+          {now.marked ? (
+            <>
+              <span className="tag tag-live-static">● {t('live.current', { game: now.game + 1, half: now.half + 1 })}</span>
+              <button type="button" className="btn-sm btn-ghost" disabled={!canEdit} onClick={() => s.append([setLiveEvent(m.id, null)])}>
+                {t('live.clear')}
+              </button>
+            </>
+          ) : (
+            <span className="muted small">{t('live.auto', { game: now.game + 1, half: now.half + 1 })}</span>
+          )}
+        </div>
+        {canEdit && <p className="hint">{t('live.hint')}</p>}
         {!canEdit && <p className="notice warn">{t('input.readOnly')}</p>}
       </section>
 
       <nav className="tabs">
         {m.games.map((gm, i) => (
           <button key={i} type="button" className={i === gi ? 'on' : ''} onClick={() => setGame(i)}>
+            {now.marked && now.game === i && <span className="live-dot" title={t('live.onAir')} />}
             {t('input.game', { n: i + 1 })}
             {gm.declaredWinner && (
               <span className="tab-win">

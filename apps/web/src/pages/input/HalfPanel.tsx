@@ -17,6 +17,7 @@ import { useI18n } from '../../i18n';
 import { sideColor, sideName } from '../../lib/format';
 import { useNow, useStream } from '../../lib/streamContext';
 import { useToast } from '../../lib/toast';
+import { setLiveEvent, withLive } from './live';
 
 interface Props {
   m: Matchup;
@@ -33,12 +34,29 @@ export function HalfPanel({ m, game, half, canEdit, active, onFocus }: Props) {
   const h = m.games[game]!.halves[half];
   const ref: HalfRef = { matchupId: m.id, game, half };
   const metrics = metricsFor(s.state.config);
-  const setKiller = (killer: AB | null) => s.append([{ type: 'half.setKiller', payload: { ref, killer } }]);
+  const setKiller = (killer: AB | null) => {
+    const ev = { type: 'half.setKiller', payload: { ref, killer } } as const;
+    return s.append(killer ? withLive(s.state, ref, [ev]) : [ev]);
+  };
+  const isLive = !!m.live && m.live.game === game && m.live.half === half;
+  const toggleLive = () => s.append([setLiveEvent(m.id, isLive ? null : { game, half })]);
 
   return (
-    <section className={`card half ${active ? 'half-active' : ''}`} onPointerDown={onFocus} onFocusCapture={onFocus}>
+    <section className={`card half ${active ? 'half-active' : ''} ${isLive ? 'half-live' : ''}`} onPointerDown={onFocus} onFocusCapture={onFocus}>
       <div className="row between">
-        <h3>{t('input.half', { n: half + 1 })}</h3>
+        <div className="row">
+          <h3>{t('input.half', { n: half + 1 })}</h3>
+          <button
+            type="button"
+            className={`btn-sm live-toggle ${isLive ? 'on' : ''}`}
+            disabled={!canEdit}
+            aria-pressed={isLive}
+            title={isLive ? t('live.clear') : t('live.mark')}
+            onClick={toggleLive}
+          >
+            {isLive ? `● ${t('live.onAir')}` : t('live.mark')}
+          </button>
+        </div>
         <div className="field">
           <span>{t('input.killerSide')}</span>
           <div className="seg">
@@ -97,7 +115,10 @@ interface PadProps {
 function CountPad({ def, half, halfRef, canEdit, label }: PadProps) {
   const s = useStream();
   const v = half.values[def.id] ?? 0;
-  const inc = (delta: number) => s.append([{ type: 'metric.inc', payload: { ref: halfRef, metric: def.id, delta } }]);
+  const inc = (delta: number) => {
+    const ev = { type: 'metric.inc', payload: { ref: halfRef, metric: def.id, delta } } as const;
+    return s.append(delta > 0 ? withLive(s.state, halfRef, [ev]) : [ev]);
+  };
   return (
     <div className="pad">
       <div className="pad-label">
@@ -132,7 +153,10 @@ function TimePad({ def, half, halfRef, canEdit, label }: PadProps) {
   const running = isTimerRunning(half, def.id);
   useNow(47, running);
   const v = metricValue(half, def, s.serverNow());
-  const toggle = () => s.append([{ type: running ? 'timer.stop' : 'timer.start', payload: { ref: halfRef, metric: def.id } }]);
+  const toggle = () =>
+    running
+      ? s.append([{ type: 'timer.stop', payload: { ref: halfRef, metric: def.id } }])
+      : s.append(withLive(s.state, halfRef, [{ type: 'timer.start', payload: { ref: halfRef, metric: def.id } }]));
   return (
     <div className="pad">
       <div className="pad-label">

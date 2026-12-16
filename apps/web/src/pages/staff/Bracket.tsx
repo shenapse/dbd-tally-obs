@@ -1,6 +1,19 @@
 import { useState } from 'react';
-import { BATCH_MAX, matchupContext, seriesScore, singleElim, sortedMatchups, text, type AB, type EventInput, type Matchup } from '@dto/core';
+import {
+  BATCH_MAX,
+  doubleElim,
+  matchupContext,
+  seriesScore,
+  singleElim,
+  sortedMatchups,
+  text,
+  type AB,
+  type EventInput,
+  type Matchup,
+  type StageKind,
+} from '@dto/core';
 import { useI18n } from '../../i18n';
+import { doubleElimSections, hasDoubleElimLayout, roundColumns } from '../../lib/bracket';
 import { chunk, sideColor, sideName } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
 import { useToast } from '../../lib/toast';
@@ -24,13 +37,21 @@ export function Bracket() {
       <div className="card">
         <StagePicker state={s.state} kinds={[...BRACKET_KINDS]} value={stageId} onChange={setStageId} />
       </div>
-      {stage?.kind === 'single_elim' && <Generator stageId={stage.id} bestOf={stage.bestOf} />}
-      {matchups.length === 0 ? <Empty>{t('bracket.empty')}</Empty> : <BracketView matchups={matchups} />}
+      {stage && (stage.kind === 'single_elim' || stage.kind === 'double_elim') && (
+        <Generator key={stage.id} stageId={stage.id} kind={stage.kind} bestOf={stage.bestOf} />
+      )}
+      {matchups.length === 0 ? (
+        <Empty>{t('bracket.empty')}</Empty>
+      ) : stage?.kind === 'double_elim' ? (
+        <DoubleElimView matchups={matchups} />
+      ) : (
+        <BracketView matchups={matchups} />
+      )}
     </div>
   );
 }
 
-function Generator({ stageId, bestOf }: { stageId: string; bestOf: number }) {
+function Generator({ stageId, kind, bestOf }: { stageId: string; kind: Extract<StageKind, 'single_elim' | 'double_elim'>; bestOf: number }) {
   const { t, lang } = useI18n();
   const s = useStream();
   const toast = useToast();
@@ -38,6 +59,7 @@ function Generator({ stageId, bestOf }: { stageId: string; bestOf: number }) {
   const [source, setSource] = useState<'teams' | 'tbd'>('teams');
   const [seeds, setSeeds] = useState<string[]>(() => teams.map((x) => x.id));
   const [slots, setSlots] = useState(8);
+  const [reset, setReset] = useState(false);
   const [open, setOpen] = useState(false);
 
   const move = (i: number, d: -1 | 1) =>
@@ -51,7 +73,8 @@ function Generator({ stageId, bestOf }: { stageId: string; bestOf: number }) {
 
   const generate = async () => {
     const input: (string | null)[] = source === 'teams' ? seeds : Array.from({ length: Math.max(2, slots) }, () => null);
-    const all = singleElim(input, { stageId, bestOf });
+    // Ids are deterministic, so re-running only adds what is missing (existing matchups are kept).
+    const all = kind === 'double_elim' ? doubleElim(input, { stageId, bestOf, grandFinalReset: reset }) : singleElim(input, { stageId, bestOf });
     const fresh = all.filter((m) => !s.state.matchups[m.id]);
     const events: EventInput[] = fresh.map((m) => ({ type: 'matchup.upsert', payload: m }));
     for (const b of chunk(events, BATCH_MAX)) if (!(await s.append(b))) return;
@@ -114,6 +137,15 @@ function Generator({ stageId, bestOf }: { stageId: string; bestOf: number }) {
           <input type="number" min={2} max={64} value={slots} onChange={(e) => setSlots(Number(e.target.value))} />
         </Field>
       )}
+      {kind === 'double_elim' && (
+        <div>
+          <label className="check">
+            <input type="checkbox" checked={reset} onChange={(e) => setReset(e.target.checked)} />
+            {t('bracket.grandFinalReset')}
+          </label>
+          <div className="hint">{t('bracket.resetHint')}</div>
+        </div>
+      )}
       <div className="row">
         <button className="btn-primary" onClick={generate} disabled={source === 'teams' && seeds.length < 2}>
           {t('bracket.generate')}
@@ -127,21 +159,45 @@ function Generator({ stageId, bestOf }: { stageId: string; bestOf: number }) {
 }
 
 function BracketView({ matchups }: { matchups: Matchup[] }) {
-  const rounds = new Map<number, Matchup[]>();
-  for (const m of matchups) {
-    const r = m.round ?? 0;
-    rounds.set(r, [...(rounds.get(r) ?? []), m]);
-  }
-  const keys = [...rounds.keys()].sort((a, b) => a - b);
   return (
     <div className="bracket">
-      {keys.map((r) => (
-        <div key={r} className="bracket-col">
-          {rounds.get(r)!.map((m) => (
+      {roundColumns(matchups).map((col, i) => (
+        <div key={i} className="bracket-col">
+          {col.map((m) => (
             <BracketCard key={m.id} m={m} />
           ))}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** Double elimination: upper, lower and grand-final sections; unrecognised matchups under "Other". */
+function DoubleElimView({ matchups }: { matchups: Matchup[] }) {
+  const { t } = useI18n();
+  const sec = doubleElimSections(matchups);
+  if (!hasDoubleElimLayout(sec)) return <BracketView matchups={matchups} />;
+  const section = (title: string, cols: Matchup[][]) =>
+    cols.length > 0 && (
+      <section className="bracket-section">
+        <h3>{title}</h3>
+        <div className="bracket">
+          {cols.map((col, i) => (
+            <div key={i} className="bracket-col">
+              {col.map((m) => (
+                <BracketCard key={m.id} m={m} />
+              ))}
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  return (
+    <div className="stack">
+      {section(t('bracket.upper'), sec.upper)}
+      {section(t('bracket.lower'), sec.lower)}
+      {section(t('bracket.grandFinal'), sec.final.map((m) => [m]))}
+      {section(t('bracket.other'), roundColumns(sec.other))}
     </div>
   );
 }

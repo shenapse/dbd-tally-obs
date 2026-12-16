@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { DEFAULT_CASTER_DELAY_MS, linkUrl, overlayUrl, ROLES, type CreateLinkResponse, type LinkInfo, type Role } from '@dto/core';
+import { DEFAULT_CASTER_DELAY_MS, ROLES, type CreateLinkResponse, type LinkInfo, type Role } from '@dto/core';
 import { useI18n } from '../../i18n';
 import { fmtDateTime } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
 import { useToast } from '../../lib/toast';
-import { Empty, Field, UrlBox } from '../../components/common';
+import { Empty, Field } from '../../components/common';
+import { LinkUrls } from '../../components/LinkUrls';
 
 const hasDelay = (r: Role) => r === 'caster' || r === 'api';
 
@@ -87,11 +88,25 @@ export function LinksManager() {
           )}
           <button className="btn-primary self-end">{t('common.create')}</button>
         </form>
+        {role === 'api' && (
+          <p className="hint">
+            {t('links.apiNoPage')}{' '}
+            <a href={`/docs/api?event=${s.eventId}`} target="_blank" rel="noreferrer">
+              {t('links.apiDocs')} ↗
+            </a>
+          </p>
+        )}
         {fresh && <FreshLink res={fresh} eventId={s.eventId} onClose={() => setFresh(null)} />}
       </section>
 
       <section className="card">
-        <h2>{t('links.title')}</h2>
+        <div className="row between wrap">
+          <h2>{t('links.title')}</h2>
+          <a href={`/docs/api?event=${s.eventId}`} target="_blank" rel="noreferrer" className="small">
+            {t('links.apiDocs')} ↗
+          </a>
+        </div>
+        {links?.some((l) => l.revoked) && <p className="hint">{t('links.revokedHint')}</p>}
         {!links ? null : links.length === 0 ? (
           <Empty>{t('links.empty')}</Empty>
         ) : (
@@ -116,7 +131,12 @@ export function LinksManager() {
                   <td>{fmtDateTime(l.createdAt, lang)}</td>
                   <td className="row">
                     {l.revoked ? (
-                      <span className="tag tag-danger">{t('links.revoked')}</span>
+                      <>
+                        <span className="tag tag-danger">{t('links.revoked')}</span>
+                        <button className="btn-sm" onClick={() => reissue(l)} title={t('links.revokedHint')}>
+                          {t('links.reissueRevoked')}
+                        </button>
+                      </>
                     ) : (
                       <>
                         <button className="btn-sm" onClick={() => reissue(l)} disabled={l.id === s.me?.linkId}>
@@ -149,12 +169,7 @@ function FreshLink({ res, eventId, onClose }: { res: CreateLinkResponse; eventId
           {t('common.close')}
         </button>
       </div>
-      {link.role === 'api' ? (
-        <UrlBox label={t('links.apiToken')} url={token} />
-      ) : (
-        <UrlBox label={t(`role.${link.role}`)} url={linkUrl(location.origin, eventId, link.role, token)} />
-      )}
-      {link.role === 'caster' && <UrlBox label={t('links.overlayUrl')} url={overlayUrl(location.origin, eventId, token)} />}
+      <LinkUrls eventId={eventId} link={link} token={token} />
     </div>
   );
 }

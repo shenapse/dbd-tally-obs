@@ -1,4 +1,5 @@
 import type {
+  ActorsResponse,
   ApiError as ApiErrorBody,
   AppendResponse,
   CasterPatchRequest,
@@ -11,10 +12,14 @@ import type {
   CreateLinkRequest,
   CreateLinkResponse,
   EventInput,
+  ExportFile,
+  ImportRequest,
   LinkInfo,
   LogResponse,
   MeResponse,
   RegistryEntry,
+  RehearsalRequest,
+  RehearsalResponse,
   SnapshotResponse,
 } from '@dto/core';
 
@@ -57,7 +62,8 @@ export async function request<T>(method: Method, path: string, token: string, bo
   }
   if (!res.ok) {
     const b = (data ?? {}) as Partial<ApiErrorBody>;
-    const fallback = res.status === 401 ? 'unauthorized' : res.status === 403 ? 'forbidden' : res.status === 404 ? 'not_found' : `http_${res.status}`;
+    const fallback =
+      res.status === 401 ? 'unauthorized' : res.status === 403 ? 'forbidden' : res.status === 404 ? 'not_found' : res.status === 410 ? 'expired' : `http_${res.status}`;
     throw new ApiError(res.status, b.error ?? fallback, b.message, b.index);
   }
   return data as T;
@@ -67,6 +73,7 @@ export async function request<T>(method: Method, path: string, token: string, bo
 export const adminApi = {
   listEvents: (key: string) => request<{ events: RegistryEntry[] }>('GET', '/api/admin/events', key),
   createEvent: (key: string, body: CreateEventRequest) => request<CreateEventResponse>('POST', '/api/admin/events', key, body),
+  importEvent: (key: string, body: ImportRequest) => request<CreateEventResponse>('POST', '/api/admin/import', key, body),
 };
 
 // ---- Event-scoped API bound to one link token ----
@@ -88,6 +95,9 @@ export function eventApi(eventId: string, token: string) {
     caster: () => r<CasterResponse>('GET', '/caster'),
     patchCaster: (body: CasterPatchRequest) => r<CasterResponse>('PATCH', '/caster', body),
     stepCaster: (body: CasterStepRequest) => r<CasterResponse>('POST', '/caster/step', body),
+    actors: () => r<ActorsResponse>('GET', '/actors'),
+    exportFile: () => r<ExportFile>('GET', '/export'),
+    rehearsal: (body: RehearsalRequest) => r<RehearsalResponse>('POST', '/rehearsal', body),
   };
 }
 
