@@ -276,14 +276,19 @@ app.use('/api/e/*', async (c, next) => {
   }
 });
 
-// Failed bearer auth (401) is counted per IP; past the limit the IP gets 429 for a while,
-// before any work is done for it.
+// Failed bearer auth (401) is counted per IP; past the limit, that IP's *failing* requests get 429
+// for a while. Requests with a valid token are never refused: at LAN events many staff and OBS
+// machines share one public IP, and one stale tab with a revoked link must not lock everyone out.
+// (Tokens are 256-bit, so this only slows down noise, not a realistic brute force.)
 app.use('/api/e/*', async (c, next) => {
   const ip = clientIp(c.req.raw);
-  const blocked = authFailBlocklist.blockedFor(ip, Date.now());
-  if (blocked > 0) return rateLimited(c, blocked);
   await next();
   if (c.res.status !== 401) return;
+  const blocked = authFailBlocklist.blockedFor(ip, Date.now());
+  if (blocked > 0) {
+    c.res = rateLimited(c, blocked);
+    return;
+  }
   if (!(await allow(rateLimiters.authFail ?? c.env.AUTH_FAIL_RATE_LIMITER, ip))) {
     authFailBlocklist.block(ip, Date.now() + RATE_LIMIT_RETRY_S * 1000);
     c.res = rateLimited(c);

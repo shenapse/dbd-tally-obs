@@ -76,7 +76,7 @@ export interface MeResponse {
   linkId: string;
   role: Role;
   label: string;
-  /** Sandbox events: ms epoch when the event expires. */
+  /** Sandbox events: ms epoch when the event expires; null for normal events. */
   expiresAt?: number | null;
 }
 
@@ -130,7 +130,7 @@ export interface LinkInfo {
   delayMs: number;
   revoked: boolean;
   createdAt: number;
-  /** Recreated from an import (revoked until reissued). */
+  /** Recreated from an import (starts revoked; stays true after reissue). Absent otherwise. */
   imported?: boolean;
 }
 export interface CreateLinkRequest {
@@ -190,6 +190,19 @@ export function overlayUrl(origin: string, eventId: string, casterToken: string)
 }
 
 export const EVENT_ID_RE = /^[a-f0-9]{32}$/;
+
+/** Error code for HTTP 429 (with a Retry-After header in seconds) and WS rate-limit errors. */
+export const ERR_RATE_LIMITED = 'rate_limited';
+/** WebSocket close codes used by the server. */
+export const WS_CLOSE = {
+  authTimeout: 4000,
+  /** Bad, revoked or reissued token: do not reconnect with the same token. */
+  unauthorized: 4001,
+  /** Too many client messages: back off before reconnecting. */
+  rateLimited: 4008,
+  /** Sandbox event expired and purged: do not reconnect. */
+  expired: 4010,
+} as const;
 export const TOKEN_RE = /^[a-f0-9]{64}$/;
 
 // ---- Actors (history labels) ----

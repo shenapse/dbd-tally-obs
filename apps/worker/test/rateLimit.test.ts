@@ -96,7 +96,7 @@ describe('admin rate limit', () => {
 });
 
 describe('failed-auth rate limit', () => {
-  it('counts only 401s per IP, then refuses that IP with 429 for a while', async () => {
+  it('counts only 401s per IP, then answers that IP\'s failures with 429; valid tokens still work', async () => {
     const { eventId, organizer } = await createEvent();
     const fake = fakeLimiter(2);
     rateLimiters.authFail = fake;
@@ -111,11 +111,13 @@ describe('failed-auth rate limit', () => {
     expect(third.status).toBe(429);
     expect(third.body).toEqual({ error: 'rate_limited' });
     expect(third.retryAfter).toBe('60');
-    // Now blocked even with a valid token, without asking the limiter again.
-    const blocked = await call('10.1.0.1', me, organizer.token);
+    // Further failures from that IP get 429 without asking the limiter again...
+    const blocked = await call('10.1.0.1', me, 'c'.repeat(64));
     expect(blocked.status).toBe(429);
     expect(Number(blocked.retryAfter)).toBeGreaterThan(0);
     expect(fake.calls).toHaveLength(3);
+    // ...but a valid token from the same (shared, e.g. venue NAT) IP is never refused.
+    expect((await call('10.1.0.1', me, organizer.token)).status).toBe(200);
     // Other IPs are unaffected.
     expect((await call('10.1.0.2', me, organizer.token)).status).toBe(200);
   });
