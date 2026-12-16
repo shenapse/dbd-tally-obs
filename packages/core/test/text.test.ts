@@ -38,7 +38,7 @@ describe('audience texts', () => {
     expect(en.text).toBe('[Semi-final] Game 1 1st half result | Killer: Alpha (Hook stages: 8 / Fresh hooks: 4) | Survivors: Bravo (Gens: 3)');
     expect(en.compact).toBe('[Semi-final] G1 H1 | Alpha(K) 8/4 | Bravo(S) 3');
     const ja = halfResultText(s, 'm', 0, 0, 'ja')!;
-    expect(ja.text).toBe('【準決勝】第1ゲーム 前半結果｜キラー：アルファ（フック段階：8／初吊り：4）｜サバイバー：Bravo（発電機：3）');
+    expect(ja.text).toBe('【準決勝】第1試合 1本目結果｜キラー：アルファ（フック段階：8／初吊り：4）｜サバイバー：Bravo（発電機：3）');
     expect(halfResultText(s, 'm', 1, 0, 'en')).toBeNull(); // killer not set
   });
   it('game result shows only the declared winner', () => {
