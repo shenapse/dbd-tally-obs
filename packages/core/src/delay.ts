@@ -63,7 +63,21 @@ export interface CasterState {
   /** follow: cursor tracks the delay horizon. hold: cursor frozen at holdCursor (step to advance). */
   mode: 'follow' | 'hold';
   holdCursor: number;
+  /** Placement of compact scenes (scoreboard) on the 1920×1080 overlay. */
+  layout: OverlayLayout;
 }
+
+export const OVERLAY_ANCHORS = ['top-left', 'top-center', 'top-right', 'bottom-left', 'bottom-center', 'bottom-right'] as const;
+export type OverlayAnchor = (typeof OVERLAY_ANCHORS)[number];
+export interface OverlayLayout {
+  anchor: OverlayAnchor;
+  /** px on the 1920×1080 stage, 0–400. */
+  offsetX: number;
+  offsetY: number;
+  /** percent, 50–150. */
+  scale: number;
+}
+export const defaultLayout = (): OverlayLayout => ({ anchor: 'top-center', offsetX: 0, offsetY: 32, scale: 100 });
 
 export const defaultCasterState = (delayMs = DEFAULT_CASTER_DELAY_MS): CasterState => ({
   matchupId: null,
@@ -74,6 +88,7 @@ export const defaultCasterState = (delayMs = DEFAULT_CASTER_DELAY_MS): CasterSta
   delayMs,
   mode: 'follow',
   holdCursor: 0,
+  layout: defaultLayout(),
 });
 
 export interface CursorInfo {

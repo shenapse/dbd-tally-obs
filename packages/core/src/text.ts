@@ -1,0 +1,228 @@
+// Copy-paste text for people outside the tool, by audience (not by platform):
+//  - participants: match calls (who plays, when, where, which side), using private staff notes;
+//  - stream audience: half / game / matchup results.
+// Winners appear only when staff declared them; the tool never infers a result.
+
+import type { PrivateEventInfo, PrivateMatchupInfo } from './api';
+import { formatMs, metricsFor } from './metrics';
+import { creditedSide, matchupContext, metricValue, otherSide, resolveSlot, seriesScore, text } from './selectors';
+import type { AB, Lang, Matchup, MetricDef, TournamentState } from './types';
+
+export interface GeneratedText {
+  /** Full wording. */
+  text: string;
+  /** Shorter variant for chats with tight limits. */
+  compact: string;
+}
+
+/** Length in characters as users count them (code points). */
+export const charCount = (s: string) => [...s].length;
+
+/** Pick `text` if it fits in `maxChars`, else `compact` (which may still exceed it). */
+export function fitText(g: GeneratedText, maxChars?: number): string {
+  if (!maxChars || charCount(g.text) <= maxChars) return g.text;
+  return g.compact;
+}
+
+const W = {
+  en: {
+    tbd: 'TBD',
+    game: (n: number) => `Game ${n}`,
+    gameShort: (n: number) => `G${n}`,
+    half: (h: 0 | 1) => (h === 0 ? '1st half' : '2nd half'),
+    halfShort: (h: 0 | 1) => (h === 0 ? 'H1' : 'H2'),
+    killer: 'Killer',
+    survivors: 'Survivors',
+    k: 'K',
+    s: 'S',
+    sep: ': ',
+    join: ' / ',
+    bar: ' | ',
+    ctx: (c: string) => (c ? `[${c}] ` : ''),
+    halfResult: 'result',
+    gameResult: (n: number) => `Game ${n} result`,
+    wins: (t: string) => `${t} wins`,
+    winsGame: (t: string) => `${t} wins the game`,
+    winsMatch: (t: string) => `${t} wins the matchup!`,
+    draw: 'Draw',
+    series: (a: number, b: number) => `Series ${a}–${b}`,
+    call: 'Match call',
+    start: 'Start',
+    lobby: 'Lobby',
+    map: 'Map',
+    vs: 'vs',
+  },
+  ja: {
+    tbd: '未定',
+    game: (n: number) => `第${n}ゲーム`,
+    gameShort: (n: number) => `G${n}`,
+    half: (h: 0 | 1) => (h === 0 ? '前半' : '後半'),
+    halfShort: (h: 0 | 1) => (h === 0 ? '前半' : '後半'),
+    killer: 'キラー',
+    survivors: 'サバイバー',
+    k: 'K',
+    s: 'S',
+    sep: '：',
+    join: '／',
+    bar: '｜',
+    ctx: (c: string) => (c ? `【${c}】` : ''),
+    halfResult: '結果',
+    gameResult: (n: number) => `第${n}ゲーム結果`,
+    wins: (t: string) => `${t}の勝利`,
+    winsGame: (t: string) => `${t}の勝利`,
+    winsMatch: (t: string) => `${t}の勝利！`,
+    draw: '引き分け',
+    series: (a: number, b: number) => `シリーズ ${a}-${b}`,
+    call: '試合案内',
+    start: '開始予定',
+    lobby: 'ロビー',
+    map: 'マップ',
+    vs: 'vs',
+  },
+} as const;
+
+function teamName(state: TournamentState, m: Matchup, side: AB, lang: Lang): string {
+  const id = resolveSlot(state, m, side);
+  const t = id ? state.teams[id] : undefined;
+  return t ? text(t.name, lang).replace(/\s+/g, ' ').trim() : W[lang].tbd;
+}
+
+const fmtValue = (def: MetricDef, v: number, lang: Lang) =>
+  def.kind === 'time' ? formatMs(v) : v.toLocaleString(lang === 'ja' ? 'ja-JP' : 'en-US');
+
+/** Metrics credited to `side` in the given halves, as [def, value] pairs. */
+function credited(state: TournamentState, m: Matchup, side: AB, halves: { game: number; half: 0 | 1 }[], viewTs?: number) {
+  const out: [MetricDef, number][] = [];
+  for (const def of metricsFor(state.config)) {
+    let sum = 0;
+    let any = false;
+    for (const { game, half } of halves) {
+      const h = m.games[game]?.halves[half];
+      if (h && creditedSide(h, def) === side) {
+        sum += metricValue(h, def, viewTs);
+        any = true;
+      }
+    }
+    if (any) out.push([def, sum]);
+  }
+  return out;
+}
+
+const detail = (pairs: [MetricDef, number][], lang: Lang) =>
+  pairs.map(([d, v]) => `${text(d.label, lang)}${W[lang].sep}${fmtValue(d, v, lang)}`).join(W[lang].join);
+const compactValues = (pairs: [MetricDef, number][], lang: Lang) => pairs.map(([d, v]) => fmtValue(d, v, lang)).join('/');
+const compactHeader = (pairs: [MetricDef, number][], lang: Lang) => pairs.map(([d]) => text(d.label, lang)).join('/');
+
+/** Result of one half. Null if the matchup/half doesn't exist or the killer side isn't set. `viewTs` evaluates running timers. */
+export function halfResultText(state: TournamentState, matchupId: string, game: number, half: 0 | 1, lang: Lang, viewTs?: number): GeneratedText | null {
+  const m = state.matchups[matchupId];
+  const h = m?.games[game]?.halves[half];
+  if (!m || !h?.killer) return null;
+  const w = W[lang];
+  const ks = h.killer;
+  const ss = otherSide(ks);
+  const kName = teamName(state, m, ks, lang);
+  const sName = teamName(state, m, ss, lang);
+  const kv = credited(state, m, ks, [{ game, half }], viewTs);
+  const sv = credited(state, m, ss, [{ game, half }], viewTs);
+  const ctx = w.ctx(matchupContext(state, m, lang));
+  const paren = (s: string) => (lang === 'ja' ? `（${s}）` : ` (${s})`);
+  const full =
+    `${ctx}${w.game(game + 1)} ${w.half(half)}${lang === 'ja' ? w.halfResult : ' ' + w.halfResult}${w.bar}` +
+    `${w.killer}${w.sep}${kName}${kv.length ? paren(detail(kv, lang)) : ''}${w.bar}` +
+    `${w.survivors}${w.sep}${sName}${sv.length ? paren(detail(sv, lang)) : ''}`;
+  const compact =
+    `${ctx}${w.gameShort(game + 1)}${lang === 'ja' ? '' : ' '}${w.halfShort(half)}${w.bar}` +
+    `${kName}(${w.k}) ${compactValues(kv, lang)}${w.bar}${sName}(${w.s}) ${compactValues(sv, lang)}`;
+  return { text: full, compact };
+}
+
+/** Result of one game: metrics per team over both halves, the declared winner (if any) and the series score. */
+export function gameResultText(state: TournamentState, matchupId: string, game: number, lang: Lang): GeneratedText | null {
+  const m = state.matchups[matchupId];
+  const g = m?.games[game];
+  if (!m || !g) return null;
+  const w = W[lang];
+  const halves = [
+    { game, half: 0 as const },
+    { game, half: 1 as const },
+  ];
+  const names = { a: teamName(state, m, 'a', lang), b: teamName(state, m, 'b', lang) };
+  const vals = { a: credited(state, m, 'a', halves), b: credited(state, m, 'b', halves) };
+  const sc = seriesScore(m);
+  const ctx = w.ctx(matchupContext(state, m, lang));
+  const outcome =
+    g.declaredWinner === 'draw' ? w.draw : g.declaredWinner ? w.winsGame(names[g.declaredWinner]) : null;
+  const series = w.series(sc.a, sc.b);
+  const team = (s: AB) => `${names[s]}${w.sep}${detail(vals[s], lang) || '—'}`;
+  const full = [`${ctx}${w.gameResult(game + 1)}`, team('a'), team('b'), outcome ? `${outcome}${lang === 'ja' ? `（${series}）` : ` (${series})`}` : series].join(w.bar);
+  const header = compactHeader(vals.a.length >= vals.b.length ? vals.a : vals.b, lang);
+  const cteam = (s: AB) => `${names[s]}=${compactValues(vals[s], lang) || '—'}`;
+  const compact = [`${ctx}${w.gameShort(game + 1)} ${header}`, cteam('a'), cteam('b'), outcome ?? series].join(w.bar);
+  return { text: full, compact };
+}
+
+/** Matchup summary: declared game tally and, if declared, the matchup winner. */
+export function matchupResultText(state: TournamentState, matchupId: string, lang: Lang): GeneratedText | null {
+  const m = state.matchups[matchupId];
+  if (!m) return null;
+  const w = W[lang];
+  const sc = seriesScore(m);
+  const a = teamName(state, m, 'a', lang);
+  const b = teamName(state, m, 'b', lang);
+  const ctx = w.ctx(matchupContext(state, m, lang));
+  const score = `${a} ${sc.a}${lang === 'ja' ? '-' : '–'}${sc.b} ${b}`;
+  const winner = m.declaredWinner ? (m.declaredWinner === 'a' ? a : b) : null;
+  const full = `${ctx}${score}${winner ? `${w.bar}${w.winsMatch(winner)}` : ''}`;
+  const compact = `${ctx}${score}${winner ? `${w.bar}${w.wins(winner)}` : ''}`;
+  return { text: full, compact };
+}
+
+export interface ParticipantCallOptions {
+  /** 0-based game index; omitted = the matchup as a whole. */
+  game?: number;
+  half?: 0 | 1;
+  event?: PrivateEventInfo;
+  matchup?: PrivateMatchupInfo;
+  /** Include team rosters if present. Default true. */
+  rosters?: boolean;
+}
+
+/** Multi-line match call for participants (lobby details come from private staff notes). */
+export function participantCallText(state: TournamentState, matchupId: string, lang: Lang, opts: ParticipantCallOptions = {}): string | null {
+  const m = state.matchups[matchupId];
+  if (!m) return null;
+  const w = W[lang];
+  const lines: string[] = [];
+  const ev = text(state.config.name, lang);
+  const ctx = matchupContext(state, m, lang);
+  lines.push(lang === 'ja' ? `【${ev}｜${w.call}】${ctx}` : `[${ev} | ${w.call}] ${ctx}`.trim());
+  const a = teamName(state, m, 'a', lang);
+  const b = teamName(state, m, 'b', lang);
+  lines.push(`${a} ${w.vs} ${b}`);
+  if (opts.game !== undefined && m.games[opts.game]) {
+    const g = m.games[opts.game]!;
+    lines.push(opts.half !== undefined ? `${w.game(opts.game + 1)} ${w.half(opts.half)}` : w.game(opts.game + 1));
+    const h = opts.half !== undefined ? g.halves[opts.half] : g.halves[0];
+    if (h.killer) {
+      const k = h.killer === 'a' ? a : b;
+      const s = h.killer === 'a' ? b : a;
+      lines.push(`${w.killer}${w.sep}${k}${w.join}${w.survivors}${w.sep}${s}`);
+    }
+    if (g.map.trim()) lines.push(`${w.map}${w.sep}${g.map.trim()}`);
+  }
+  const pm = opts.matchup ?? {};
+  if (pm.startTime?.trim()) lines.push(`${w.start}${w.sep}${pm.startTime.trim()}`);
+  if (pm.lobby?.trim()) lines.push(`${w.lobby}${w.sep}${pm.lobby.trim()}`);
+  if (opts.rosters !== false) {
+    for (const side of ['a', 'b'] as const) {
+      const id = resolveSlot(state, m, side);
+      const players = id ? state.teams[id]?.players : undefined;
+      if (players?.length) lines.push(`${side === 'a' ? a : b}${w.sep}${players.map((p) => text(p, lang)).join(lang === 'ja' ? '、' : ', ')}`);
+    }
+  }
+  if (pm.note?.trim()) lines.push('', pm.note.trim());
+  const footer = opts.event?.participantFooter ? text(opts.event.participantFooter, lang).trim() : '';
+  if (footer) lines.push('', footer);
+  return lines.join('\n');
+}

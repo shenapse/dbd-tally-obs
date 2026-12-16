@@ -28,6 +28,12 @@
 //   POST   /api/e/:id/rehearsal          RehearsalRequest → RehearsalResponse   (organizer)  sandbox copy of the structure
 //   POST   /api/admin/import             Bearer ADMIN_KEY  ImportRequest → CreateEventResponse
 //   GET    /api/openapi.json             OpenAPI 3.1 description of the public API (no auth)
+//   GET    /api/e/:id/private            → PrivateInfo                          (staff)
+//   PUT    /api/e/:id/private/event      PrivateEventInfo → PrivateInfo         (organizer/operator)
+//   PUT    /api/e/:id/private/matchups/:matchupId  PrivateMatchupInfo → PrivateInfo
+//                                        (organizer/operator, or the inputter holding the claim)
+//   Private notes are NOT part of the event log: never delayed, never visible to caster/api roles.
+//   Changes are pushed to staff sockets as {type:'private'}. Rehearsal copies copy `event` only.
 //
 // Sandbox (rehearsal) events expire: after `expiresAt` they answer 410 `expired` and are purged
 // by a scheduled job.
@@ -70,6 +76,8 @@ export interface MeResponse {
   linkId: string;
   role: Role;
   label: string;
+  /** Sandbox events: ms epoch when the event expires. */
+  expiresAt?: number | null;
 }
 
 export interface LogResponse {
@@ -122,6 +130,8 @@ export interface LinkInfo {
   delayMs: number;
   revoked: boolean;
   createdAt: number;
+  /** Recreated from an import (revoked until reissued). */
+  imported?: boolean;
 }
 export interface CreateLinkRequest {
   role: Exclude<Role, 'organizer'> | 'organizer';
@@ -159,6 +169,7 @@ export type WsServerMessage =
   | ({ type: 'log' } & LogResponse)
   | { type: 'claims'; claims: ClaimInfo[] }
   | ({ type: 'caster' } & CasterResponse)
+  | ({ type: 'private' } & PrivateInfo)
   | { type: 'error'; error: string; message?: string }
   | { type: 'pong' };
 
@@ -249,6 +260,8 @@ export const ExportFileSchema = z.object({
     )
     .max(1000),
   entries: z.array(LogEntrySchema).max(EXPORT_MAX_ENTRIES),
+  /** Staff-only private notes (optional; absent in exports from older versions). */
+  private: z.lazy(() => PrivateInfoSchema).optional(),
 });
 export type ExportFile = z.infer<typeof ExportFileSchema>;
 
@@ -287,3 +300,28 @@ export function findExportLogError(entries: readonly LogEntry[]): { error: strin
 export function checkExportLog(entries: readonly LogEntry[]): string | null {
   return findExportLogError(entries)?.error ?? null;
 }
+
+// ---- Private staff notes (participant-facing info; never in the public log) ----
+export const PrivateEventInfoSchema = z.object({
+  /** Appended to every participant call text (rules, offerings, check-in instructions...). */
+  participantFooter: z
+    .object({ primary: z.string().max(2000), en: z.string().max(2000).optional(), ja: z.string().max(2000).optional() })
+    .optional(),
+});
+export type PrivateEventInfo = z.infer<typeof PrivateEventInfoSchema>;
+
+export const PrivateMatchupInfoSchema = z.object({
+  /** Free text, e.g. "19:30" or "after match 3". */
+  startTime: z.string().max(40).optional(),
+  /** Lobby / room details for participants (codes, passwords). */
+  lobby: z.string().max(400).optional(),
+  note: z.string().max(800).optional(),
+});
+export type PrivateMatchupInfo = z.infer<typeof PrivateMatchupInfoSchema>;
+
+export const PrivateInfoSchema = z.object({
+  event: PrivateEventInfoSchema,
+  matchups: z.record(IdSchema, PrivateMatchupInfoSchema),
+});
+export type PrivateInfo = z.infer<typeof PrivateInfoSchema>;
+export const emptyPrivateInfo = (): PrivateInfo => ({ event: {}, matchups: {} });

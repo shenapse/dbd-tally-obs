@@ -118,6 +118,7 @@ describe('caster defaults', () => {
       delayMs: DEFAULT_CASTER_DELAY_MS,
       mode: 'follow',
       holdCursor: 0,
+      layout: { anchor: 'top-center', offsetX: 0, offsetY: 32, scale: 100 },
     });
     expect(defaultCasterState(5000).delayMs).toBe(5000);
     expect(SCENES).toContain('bracket');
