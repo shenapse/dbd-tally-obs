@@ -1,0 +1,65 @@
+name: CI / Deploy
+
+# Every push and pull request: install, typecheck, test.
+# Pushes to main (and manual runs on main): deploy to Cloudflare after the tests pass.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Superseded PR runs are cancelled; main runs always finish (deploys must not be cut off).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https://dbd-tally-obs.shena47.workers.dev
+    # One deploy at a time, in push order; never cancel a running deploy.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_HIDE_BANNER: 'true'
+      SITE_URL: https://dbd-tally-obs.shena47.workers.dev
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Builds the SPA + Worker and deploys apps/web/dist/dbd_tally_obs/wrangler.json.
+      # Worker secrets (ADMIN_KEY) and D1 data are kept across deploys.
+      - run: npm run deploy
+      - name: Smoke check
+        run: |
+          curl -fsS -o /dev/null "$SITE_URL/"
+          curl -fsS "$SITE_URL/api/openapi.json" | grep -q '"openapi"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$SITE_URL/api/admin/events")" = 401

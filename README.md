@@ -91,4 +91,5 @@ npm run deploy              # build, strip local .dev.vars, deploy the Worker + 
   - Set the admin key: `npx wrangler secret put ADMIN_KEY --config apps/web/dist/dbd_tally_obs/wrangler.json`.
   - Keep the `ratelimits` `namespace_id` values unique within the account.
 - **Registry schema:** the Worker creates and upgrades it on first use. `migrations/0001_registry.sql` is the same schema, if you prefer to apply it explicitly.
+- **CI/CD:** `.github/workflows/ci.yml` runs typecheck and tests on every push and PR. Pushes to `main` (or a manual run on `main`) then deploy with `npm run deploy` and smoke-check the live site. It needs the repo secret `CLOUDFLARE_API_TOKEN`, a Cloudflare API token from the "Edit Cloudflare Workers" template plus D1 Edit, and the repo variable `CLOUDFLARE_ACCOUNT_ID`. Deploys run one at a time and are never cancelled midway.
 - **`cf` CLI:** `cf` 0.15 manages D1 and other resources here, but can't deploy this Vite project; `cf` 1.x with a typed `cloudflare.config.ts` could replace wrangler later.
