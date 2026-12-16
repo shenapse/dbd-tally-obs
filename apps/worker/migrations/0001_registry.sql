@@ -4,6 +4,11 @@ CREATE TABLE IF NOT EXISTS events (
   name TEXT NOT NULL,
   mode TEXT NOT NULL,
   sandbox INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  -- Rehearsal (sandbox) copies: source event and expiry. Expired sandbox events are purged by the
+  -- scheduled handler (wrangler.jsonc `triggers.crons`).
+  sandbox_of TEXT,
+  expires_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS events_created_at ON events (created_at);
+CREATE INDEX IF NOT EXISTS events_expires_at ON events (expires_at);

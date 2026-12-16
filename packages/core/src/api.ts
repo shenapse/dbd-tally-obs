@@ -34,7 +34,7 @@
 
 import { z } from 'zod';
 import type { CasterState } from './delay';
-import { EventInputSchema, I18nTextSchema, type EventInput, type LogEntry } from './schema';
+import { EventInputSchema, I18nTextSchema, IdSchema, type EventInput, type LogEntry } from './schema';
 import type { I18nText, Mode, Role, TournamentState } from './types';
 
 export interface ApiError {
@@ -239,7 +239,7 @@ export const ExportFileSchema = z.object({
   links: z
     .array(
       z.object({
-        id: z.string().max(64),
+        id: IdSchema,
         role: z.enum(['organizer', 'operator', 'inputter', 'caster', 'api']),
         label: z.string().max(200),
         delayMs: z.number().int().min(0),
@@ -270,15 +270,20 @@ export const ImportRequestSchema = z.object({
   ttlHours: z.number().int().min(1).max(REHEARSAL_MAX_TTL_HOURS).optional(),
 });
 
-/** Structural checks for an import beyond the schema: contiguous seqs from 1, monotonic ts. Returns an error code or null. */
-export function checkExportLog(entries: readonly LogEntry[]): string | null {
+/** Structural checks for an import beyond the schema: contiguous seqs from 1, monotonic ts, revokes pointing back. */
+export function findExportLogError(entries: readonly LogEntry[]): { error: string; index: number } | null {
   let prevTs = 0;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i]!;
-    if (e.seq !== i + 1) return 'non_contiguous_seq';
-    if (e.ts < prevTs) return 'non_monotonic_ts';
+    if (e.seq !== i + 1) return { error: 'non_contiguous_seq', index: i };
+    if (e.ts < prevTs) return { error: 'non_monotonic_ts', index: i };
     prevTs = e.ts;
-    if (e.type === 'revoke' && e.payload.seq >= e.seq) return 'invalid_revoke';
+    if (e.type === 'revoke' && e.payload.seq >= e.seq) return { error: 'invalid_revoke', index: i };
   }
   return null;
+}
+
+/** Like `findExportLogError`, returning only the error code (or null). */
+export function checkExportLog(entries: readonly LogEntry[]): string | null {
+  return findExportLogError(entries)?.error ?? null;
 }

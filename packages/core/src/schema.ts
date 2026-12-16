@@ -4,6 +4,8 @@ import { z } from 'zod';
 // these; clients may use them for form validation.
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'invalid id');
+/** Entity / link id: 1–64 of A–Z a–z 0–9 _ -. */
+export const IdSchema = id;
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const url = z.string().url().max(2000);
 

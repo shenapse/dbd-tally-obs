@@ -13,7 +13,7 @@ import {
   TOKEN_RE,
   annotateUndone,
   authorize,
-  checkExportLog,
+  findExportLogError,
   defaultCasterState,
   effectiveCursor,
   horizonSeq,
@@ -396,8 +396,8 @@ export class EventRoom extends DurableObject<Env> {
       const { file, sandbox = false, ttlHours } = p.data!;
       const entries = file.entries as LogEntry[];
       if (!entries.length) fail(422, 'empty_log');
-      const structural = checkExportLog(entries);
-      if (structural) fail(422, structural);
+      const structural = findExportLogError(entries);
+      if (structural) fail(422, structural.error, { index: structural.index });
 
       // Replay: every entry must have been valid against the state before it.
       const proj = new Projector();
