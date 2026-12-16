@@ -152,15 +152,15 @@ describe('config events', () => {
 });
 
 describe('input events', () => {
-  it('half.setKiller auto-fills the other half only when unset', () => {
+  it('half.setKiller keeps the two halves on opposite sides', () => {
     const { state, log } = run([...basicSetup(), { type: 'half.setKiller', payload: { ref: ref('m1', 0, 1), killer: 'a' } }]);
     expect(half(state, 'm1', 0, 1).killer).toBe('a');
     expect(half(state, 'm1', 0, 0).killer).toBe('b');
-    // changing half 1 again does not overwrite the already-set half 0
+    // changing half 1 again flips half 0 too (sides swap killer)
     log.add({ type: 'half.setKiller', payload: { ref: ref('m1', 0, 1), killer: 'b' } });
     const s2 = reduce(log.entries);
     expect(half(s2, 'm1', 0, 1).killer).toBe('b');
-    expect(half(s2, 'm1', 0, 0).killer).toBe('b');
+    expect(half(s2, 'm1', 0, 0).killer).toBe('a');
     // clearing does not touch the other half
     log.add({ type: 'half.setKiller', payload: { ref: ref('m1', 0, 0), killer: null } });
     const s3 = reduce(log.entries);

@@ -13,8 +13,25 @@ const CreateEventSchema = z.object({
 /** Event ids known to exist in the registry (positive cache, per isolate). */
 const knownEvents = new Set<string>();
 
+// Mirrors migrations/0001_registry.sql so local dev (wrangler or the Vite plugin, each with its own
+// local D1 state) works without a manual migration step. Idempotent; runs once per isolate.
+let schemaReady: Promise<unknown> | null = null;
+function ensureSchema(env: Env): Promise<unknown> {
+  schemaReady ??= env.REGISTRY.batch([
+    env.REGISTRY.prepare(
+      'CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, name TEXT NOT NULL, mode TEXT NOT NULL, sandbox INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)',
+    ),
+    env.REGISTRY.prepare('CREATE INDEX IF NOT EXISTS events_created_at ON events (created_at)'),
+  ]).catch((e) => {
+    schemaReady = null;
+    throw e;
+  });
+  return schemaReady;
+}
+
 async function eventExists(env: Env, id: string): Promise<boolean> {
   if (knownEvents.has(id)) return true;
+  await ensureSchema(env);
   const row = await env.REGISTRY.prepare('SELECT 1 AS ok FROM events WHERE id = ?').bind(id).first();
   if (row) knownEvents.add(id);
   return !!row;
@@ -33,6 +50,7 @@ app.onError((err, c) => {
 
 app.use('/api/admin/*', async (c, next) => {
   if (!(await isAdmin(c.req.raw, c.env.ADMIN_KEY))) return c.json({ error: 'unauthorized' }, 401);
+  await ensureSchema(c.env);
   await next();
 });
 

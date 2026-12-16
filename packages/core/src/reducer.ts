@@ -116,8 +116,9 @@ export function applyEvent(state: TournamentState, ev: EventInput, ts: number): 
       const h = g.halves[ev.payload.ref.half];
       const other = g.halves[ev.payload.ref.half === 0 ? 1 : 0];
       h.killer = ev.payload.killer;
-      // Sides swap killer between halves: fill the other half if it has not been set yet.
-      if (ev.payload.killer && other.killer === null) other.killer = ev.payload.killer === 'a' ? 'b' : 'a';
+      // Sides always swap killer between the two halves of a game, so the other half follows.
+      // Clearing (null) leaves the other half as is.
+      if (ev.payload.killer) other.killer = ev.payload.killer === 'a' ? 'b' : 'a';
       return;
     }
     case 'metric.inc':
