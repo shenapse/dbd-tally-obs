@@ -69,6 +69,8 @@ export interface LogResponse {
   horizon?: number;
   /** Reader sees beyond its delay horizon. */
   ahead?: boolean;
+  /** Server clock (ms) when the response was produced; clients derive their clock offset from it. */
+  serverNow?: number;
 }
 
 export interface SnapshotResponse {
@@ -120,6 +122,7 @@ export interface CreateLinkResponse {
 
 export interface CasterResponse {
   state: CasterState;
+  serverNow?: number;
   cursor: number;
   horizon: number;
   ahead: boolean;
@@ -139,7 +142,7 @@ export interface CasterStepRequest {
 export type WsClientMessage = { type: 'auth'; token: string; after?: number } | { type: 'ping' };
 
 export type WsServerMessage =
-  | { type: 'welcome'; me: MeResponse }
+  | { type: 'welcome'; me: MeResponse; serverNow: number }
   | ({ type: 'log' } & LogResponse)
   | { type: 'claims'; claims: ClaimInfo[] }
   | ({ type: 'caster' } & CasterResponse)
