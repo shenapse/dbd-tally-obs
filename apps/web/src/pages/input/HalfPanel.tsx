@@ -1,0 +1,196 @@
+import { useState, type FormEvent } from 'react';
+import {
+  creditedSide,
+  formatMs,
+  isTimerRunning,
+  metricsFor,
+  metricValue,
+  parseMs,
+  text,
+  type AB,
+  type Half,
+  type HalfRef,
+  type Matchup,
+  type MetricDef,
+} from '@dto/core';
+import { useI18n } from '../../i18n';
+import { sideColor, sideName } from '../../lib/format';
+import { useNow, useStream } from '../../lib/streamContext';
+import { useToast } from '../../lib/toast';
+
+interface Props {
+  m: Matchup;
+  game: number;
+  half: 0 | 1;
+  canEdit: boolean;
+  active: boolean;
+  onFocus: () => void;
+}
+
+export function HalfPanel({ m, game, half, canEdit, active, onFocus }: Props) {
+  const { t, lang } = useI18n();
+  const s = useStream();
+  const h = m.games[game]!.halves[half];
+  const ref: HalfRef = { matchupId: m.id, game, half };
+  const metrics = metricsFor(s.state.config);
+  const setKiller = (killer: AB | null) => s.append([{ type: 'half.setKiller', payload: { ref, killer } }]);
+
+  return (
+    <section className={`card half ${active ? 'half-active' : ''}`} onPointerDown={onFocus} onFocusCapture={onFocus}>
+      <div className="row between">
+        <h3>{t('input.half', { n: half + 1 })}</h3>
+        <div className="field">
+          <span>{t('input.killerSide')}</span>
+          <div className="seg">
+            {(['a', 'b'] as const).map((side) => (
+              <button
+                key={side}
+                type="button"
+                disabled={!canEdit}
+                className={h.killer === side ? 'on' : ''}
+                aria-pressed={h.killer === side}
+                onClick={() => setKiller(h.killer === side ? null : side)}
+              >
+                {sideName(s.state, m, side, lang, side.toUpperCase())}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      {!h.killer ? (
+        <p className="hint">{t('input.pickKiller')}</p>
+      ) : (
+        <div className="pad-groups">
+          {(['a', 'b'] as const).map((side) => {
+            const defs = metrics.filter((d) => creditedSide(h, d) === side);
+            const role = h.killer === side ? 'killer' : 'survivor';
+            return (
+              <div key={side} className="pad-group" style={{ borderTopColor: sideColor(s.state, m, side, '#666') }}>
+                <div className="pad-group-head">
+                  <strong>{sideName(s.state, m, side, lang, side.toUpperCase())}</strong>
+                  <span className={`role role-${role}`}>{t(`side.${role}`)}</span>
+                </div>
+                {defs.map((d) =>
+                  d.kind === 'time' ? (
+                    <TimePad key={d.id} def={d} half={h} halfRef={ref} canEdit={canEdit} label={text(d.label, lang)} />
+                  ) : (
+                    <CountPad key={d.id} def={d} half={h} halfRef={ref} canEdit={canEdit} label={text(d.label, lang)} />
+                  ),
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+interface PadProps {
+  def: MetricDef;
+  half: Half;
+  halfRef: HalfRef;
+  canEdit: boolean;
+  label: string;
+}
+
+function CountPad({ def, half, halfRef, canEdit, label }: PadProps) {
+  const s = useStream();
+  const v = half.values[def.id] ?? 0;
+  const inc = (delta: number) => s.append([{ type: 'metric.inc', payload: { ref: halfRef, metric: def.id, delta } }]);
+  return (
+    <div className="pad">
+      <div className="pad-label">
+        {label} <span className="muted small">/ {def.max}</span>
+      </div>
+      <div className="pad-row">
+        <button type="button" className="pad-btn minus" disabled={!canEdit || v <= def.min} onClick={() => inc(-1)} aria-label={`${label} −1`}>
+          −
+        </button>
+        <div className="pad-value mono">{v}</div>
+        <button type="button" className="pad-btn plus" disabled={!canEdit || v >= def.max} onClick={() => inc(1)} aria-label={`${label} +1`}>
+          +
+        </button>
+      </div>
+      <SetField
+        canEdit={canEdit}
+        placeholder={String(v)}
+        parse={(x) => {
+          const n = Number(x);
+          return Number.isInteger(n) && n >= def.min && n <= def.max ? n : null;
+        }}
+        onSet={(value) => s.append([{ type: 'metric.set', payload: { ref: halfRef, metric: def.id, value } }])}
+        inputMode="numeric"
+      />
+    </div>
+  );
+}
+
+function TimePad({ def, half, halfRef, canEdit, label }: PadProps) {
+  const { t } = useI18n();
+  const s = useStream();
+  const running = isTimerRunning(half, def.id);
+  useNow(47, running);
+  const v = metricValue(half, def, s.serverNow());
+  const toggle = () => s.append([{ type: running ? 'timer.stop' : 'timer.start', payload: { ref: halfRef, metric: def.id } }]);
+  return (
+    <div className="pad">
+      <div className="pad-label">
+        {label} {running && <span className="tag tag-live">{t('input.running')}</span>}
+      </div>
+      <div className="pad-row">
+        <div className={`pad-value mono time ${running ? 'running' : ''}`}>{formatMs(v)}</div>
+      </div>
+      <button type="button" className={`pad-btn wide ${running ? 'stop' : 'start'}`} disabled={!canEdit} onClick={toggle}>
+        {running ? t('input.stop') : t('input.start')}
+      </button>
+      <SetField
+        canEdit={canEdit && !running}
+        placeholder="m:ss.cc"
+        parse={(x) => {
+          const ms = parseMs(x);
+          return ms !== null && ms >= def.min && ms <= def.max ? ms : null;
+        }}
+        onSet={(value) => s.append([{ type: 'metric.set', payload: { ref: halfRef, metric: def.id, value } }])}
+        badMsg={t('input.badTime')}
+      />
+    </div>
+  );
+}
+
+function SetField({
+  canEdit,
+  placeholder,
+  parse,
+  onSet,
+  badMsg,
+  inputMode,
+}: {
+  canEdit: boolean;
+  placeholder: string;
+  parse: (s: string) => number | null;
+  onSet: (v: number) => Promise<unknown>;
+  badMsg?: string;
+  inputMode?: 'numeric';
+}) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [v, setV] = useState('');
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const n = parse(v);
+    if (n === null) {
+      toast.push('error', badMsg ?? t('err.out_of_range'));
+      return;
+    }
+    if (await onSet(n)) setV('');
+  };
+  return (
+    <form className="set-field" onSubmit={submit}>
+      <input value={v} disabled={!canEdit} placeholder={placeholder} inputMode={inputMode} onChange={(e) => setV(e.target.value)} />
+      <button className="btn-sm" disabled={!canEdit || !v.trim()}>
+        {t('input.set')}
+      </button>
+    </form>
+  );
+}

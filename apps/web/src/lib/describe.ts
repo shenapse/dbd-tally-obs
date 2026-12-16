@@ -1,0 +1,72 @@
+import { metricById, text, type Lang, type LogEntry, type Matchup, type Projector, type TournamentState } from '@dto/core';
+import { translate } from '../i18n';
+import { formatMetric, sideName, teamName } from './format';
+
+/** Human-readable one-line description of a log entry, in `lang`. Uses the current state for names. */
+export function describeEntry(e: LogEntry, state: TournamentState, proj: Projector, lang: Lang): string {
+  const T = (k: Parameters<typeof translate>[1], v?: Record<string, string | number>) => translate(lang, k, v);
+  const ab = (m: Matchup | undefined, side: 'a' | 'b' | 'draw' | null): string => {
+    if (side === null) return '—';
+    if (side === 'draw') return T('common.draw');
+    return m ? sideName(state, m, side, lang) : side.toUpperCase();
+  };
+  switch (e.type) {
+    case 'config.set':
+      return T('desc.config.set');
+    case 'team.upsert':
+      return T('desc.team.upsert', { name: text(e.payload.name, lang) });
+    case 'team.remove':
+      return `${T('desc.team.remove')}: ${teamName(state, e.payload.id, lang, e.payload.id)}`;
+    case 'stage.upsert':
+      return T('desc.stage.upsert', { name: text(e.payload.label, lang) });
+    case 'stage.remove':
+      return T('desc.stage.remove');
+    case 'group.upsert':
+      return T('desc.group.upsert', { name: text(e.payload.label, lang) });
+    case 'group.remove':
+      return T('desc.group.remove');
+    case 'matchup.upsert':
+      return T('desc.matchup.upsert');
+    case 'matchup.remove':
+      return T('desc.matchup.remove');
+    case 'slot.override':
+      return T('desc.slot.override', { side: e.payload.side.toUpperCase(), team: teamName(state, e.payload.teamId, lang, '—') });
+    case 'half.setKiller': {
+      const m = state.matchups[e.payload.ref.matchupId];
+      return T('desc.half.setKiller', { game: e.payload.ref.game + 1, half: e.payload.ref.half + 1, team: ab(m, e.payload.killer) });
+    }
+    case 'metric.inc':
+    case 'metric.set':
+    case 'timer.start':
+    case 'timer.stop': {
+      const def = metricById(state.config, e.payload.metric);
+      const base = { game: e.payload.ref.game + 1, half: e.payload.ref.half + 1, metric: def ? text(def.label, lang) : e.payload.metric };
+      if (e.type === 'metric.inc') return T('desc.metric.inc', { ...base, delta: e.payload.delta > 0 ? `+${e.payload.delta}` : String(e.payload.delta) });
+      if (e.type === 'metric.set') return T('desc.metric.set', { ...base, value: formatMetric(def, e.payload.value) });
+      return T(e.type === 'timer.start' ? 'desc.timer.start' : 'desc.timer.stop', base);
+    }
+    case 'game.setMap':
+      return T('desc.game.setMap', { game: e.payload.game + 1, map: e.payload.map || '—' });
+    case 'game.declareWinner':
+      return T('desc.game.declareWinner', { game: e.payload.game + 1, team: ab(state.matchups[e.payload.matchupId], e.payload.winner) });
+    case 'matchup.declareWinner':
+      return T('desc.matchup.declareWinner', { team: ab(state.matchups[e.payload.matchupId], e.payload.winner) });
+    case 'stage.declareResults':
+      return T('desc.stage.declareResults');
+    case 'revoke': {
+      const target = proj.bySeq(e.payload.seq);
+      return target?.type === 'revoke'
+        ? T('desc.redo', { seq: target.payload.seq })
+        : T('desc.revoke', { seq: e.payload.seq });
+    }
+  }
+}
+
+/** The active revoke entry currently disabling `seq`, if any (redo = revoke it). */
+export function activeRevokerOf(proj: Projector, seq: number): LogEntry | undefined {
+  for (let i = proj.entries.length - 1; i >= 0; i--) {
+    const e = proj.entries[i]!;
+    if (e.type === 'revoke' && e.payload.seq === seq && proj.isActive(e.seq)) return e;
+  }
+  return undefined;
+}

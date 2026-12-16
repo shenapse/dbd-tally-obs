@@ -1,0 +1,82 @@
+import { useState } from 'react';
+import { useI18n, type MessageKey } from '../i18n';
+import { EventPage } from '../components/EventPage';
+import { Tabs } from '../components/common';
+import { InputConsole } from './input/InputConsole';
+import { Bracket } from './staff/Bracket';
+import { EventSettings } from './staff/EventSettings';
+import { Groups } from './staff/Groups';
+import { LinksManager } from './staff/LinksManager';
+import { Matchups } from './staff/Matchups';
+import { Results } from './staff/Results';
+import { Stages } from './staff/Stages';
+import { Teams } from './staff/Teams';
+
+type TabId = 'settings' | 'links' | 'teams' | 'stages' | 'groups' | 'bracket' | 'matchups' | 'results' | 'input';
+
+const OPERATOR_TABS: TabId[] = ['teams', 'stages', 'groups', 'bracket', 'matchups', 'results', 'input'];
+const ORGANIZER_TABS: TabId[] = ['settings', 'links', ...OPERATOR_TABS];
+
+const VIEWS: Record<TabId, () => React.JSX.Element> = {
+  settings: EventSettings,
+  links: LinksManager,
+  teams: Teams,
+  stages: Stages,
+  groups: Groups,
+  bracket: Bracket,
+  matchups: Matchups,
+  results: Results,
+  input: InputConsole,
+};
+
+function TabbedStaff({ tabs, storageKey }: { tabs: TabId[]; storageKey: string }) {
+  const { t } = useI18n();
+  const [tab, setTab] = useState<TabId>(() => {
+    const saved = sessionStorage.getItem(storageKey) as TabId | null;
+    return saved && tabs.includes(saved) ? saved : tabs[0]!;
+  });
+  const choose = (k: TabId) => {
+    setTab(k);
+    sessionStorage.setItem(storageKey, k);
+  };
+  const View = VIEWS[tab];
+  return (
+    <>
+      <Tabs tabs={tabs.map((id) => ({ id, label: t(`tab.${id}` as MessageKey) }))} active={tab} onChange={choose} />
+      <main className="content">
+        <View />
+      </main>
+    </>
+  );
+}
+
+export function OrganizerPage() {
+  const { t } = useI18n();
+  return (
+    <EventPage title={t('role.organizer')} allowed={['organizer']}>
+      {() => <TabbedStaff tabs={ORGANIZER_TABS} storageKey="dto.tab.organizer" />}
+    </EventPage>
+  );
+}
+
+export function OperatorPage() {
+  const { t } = useI18n();
+  return (
+    <EventPage title={t('role.operator')} allowed={['operator', 'organizer']}>
+      {() => <TabbedStaff tabs={OPERATOR_TABS} storageKey="dto.tab.operator" />}
+    </EventPage>
+  );
+}
+
+export function InputPage() {
+  const { t } = useI18n();
+  return (
+    <EventPage title={t('input.title')} allowed={['inputter', 'operator', 'organizer']}>
+      {() => (
+        <main className="content">
+          <InputConsole />
+        </main>
+      )}
+    </EventPage>
+  );
+}

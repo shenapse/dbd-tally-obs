@@ -1,0 +1,65 @@
+import { eventMatchupId, type LogEntry, type Matchup } from '@dto/core';
+import { useI18n } from '../../i18n';
+import { activeRevokerOf, describeEntry } from '../../lib/describe';
+import { fmtTime } from '../../lib/format';
+import { useStream } from '../../lib/streamContext';
+import { Empty } from '../../components/common';
+
+const MAX_ROWS = 300;
+
+/** Log entries for one matchup, newest first, with undo (revoke) and redo (revoke the revoke). */
+export function History({ m, canUndo, actorLabel }: { m: Matchup; canUndo: boolean; actorLabel: (linkId: string) => string }) {
+  const { t, lang } = useI18n();
+  const s = useStream();
+  const p = s.projector;
+  const lookup = (seq: number) => p.bySeq(seq);
+
+  const rows: LogEntry[] = [];
+  for (let i = p.entries.length - 1; i >= 0 && rows.length < MAX_ROWS; i--) {
+    const e = p.entries[i]!;
+    if (eventMatchupId(e, lookup) === m.id) rows.push(e);
+  }
+
+  const undo = (seq: number) => s.append([{ type: 'revoke', payload: { seq } }]);
+  const redo = (seq: number) => {
+    const r = activeRevokerOf(p, seq);
+    if (r) void s.append([{ type: 'revoke', payload: { seq: r.seq } }]);
+  };
+
+  return (
+    <section className="card">
+      <h3>{t('input.history')}</h3>
+      {rows.length === 0 ? (
+        <Empty>{t('input.noHistory')}</Empty>
+      ) : (
+        <ol className="history">
+          {rows.map((e) => {
+            const active = p.isActive(e.seq);
+            const isRevoke = e.type === 'revoke';
+            return (
+              <li key={e.seq} className={`${active ? '' : 'inactive'} ${isRevoke ? 'meta' : ''}`}>
+                <span className="mono muted">#{e.seq}</span>
+                <span className="mono muted">{fmtTime(e.ts, lang)}</span>
+                <span className="muted actor">{actorLabel(e.actor)}</span>
+                <span className="desc">{describeEntry(e, s.state, p, lang)}</span>
+                {!isRevoke && canUndo && (
+                  <span className="hist-actions">
+                    {active ? (
+                      <button className="btn-sm" onClick={() => undo(e.seq)}>
+                        {t('input.undo')}
+                      </button>
+                    ) : (
+                      <button className="btn-sm" onClick={() => redo(e.seq)} disabled={!activeRevokerOf(p, e.seq)}>
+                        {t('input.redo')}
+                      </button>
+                    )}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
+  );
+}
