@@ -1,0 +1,144 @@
+// Domain model shared by the worker, the web app and external API consumers.
+// The tool stores facts and staff declarations; it never decides winners.
+
+export type Lang = 'en' | 'ja';
+export const LANGS: readonly Lang[] = ['en', 'ja'];
+
+/** Display text with optional per-language variants. */
+export interface I18nText {
+  primary: string;
+  en?: string;
+  ja?: string;
+}
+
+export type Mode = '1v4' | '1v1';
+export type Side = 'killer' | 'survivor';
+/** Matchup side. Slot A / slot B. */
+export type AB = 'a' | 'b';
+
+export interface MetricDef {
+  id: string;
+  label: I18nText;
+  /** count: integer tally; time: milliseconds, has a stopwatch. */
+  kind: 'count' | 'time';
+  /** Which team in a half is credited with this metric. */
+  side: Side;
+  min: number;
+  max: number;
+  builtin?: boolean;
+}
+
+export interface Theme {
+  primary: string;
+  accent: string;
+  logoUrl?: string;
+}
+
+export interface EventConfig {
+  name: I18nText;
+  mode: Mode;
+  customMetrics: MetricDef[];
+  defaultBestOf: number;
+  theme: Theme;
+  sandbox: boolean;
+}
+
+export interface Team {
+  id: string;
+  name: I18nText;
+  short: string;
+  color: string;
+  logoUrl?: string;
+  players?: I18nText[];
+}
+
+export type StageKind = 'groups' | 'single_elim' | 'double_elim' | 'custom';
+
+export interface Stage {
+  id: string;
+  kind: StageKind;
+  label: I18nText;
+  order: number;
+  bestOf: number;
+}
+
+export interface Group {
+  id: string;
+  stageId: string;
+  label: I18nText;
+  order: number;
+  teamIds: string[];
+}
+
+export type Slot =
+  | { kind: 'team'; teamId: string | null }
+  | { kind: 'from'; matchupId: string; take: 'winner' | 'loser' };
+
+/** Matchup fields set by operators (no results). */
+export interface MatchupConfig {
+  id: string;
+  stageId: string;
+  groupId?: string;
+  /** "Where": context label, e.g. "Semi-final". Defaults from stage/group. */
+  context?: I18nText;
+  /** Bracket round index (0-based) for bracket layout; optional. */
+  round?: number;
+  order?: number;
+  /** ISO 8601 date-time, optional. */
+  scheduledAt?: string;
+  bestOf: number;
+  slotA: Slot;
+  slotB: Slot;
+}
+
+export interface Half {
+  /** Which matchup side plays killer in this half. */
+  killer: AB | null;
+  values: Record<string, number>;
+  /** Running stopwatches: metric id → server ts (ms) the timer started. */
+  timers: Record<string, number>;
+}
+
+export type GameWinner = AB | 'draw' | null;
+
+export interface Game {
+  map: string;
+  halves: [Half, Half];
+  declaredWinner: GameWinner;
+}
+
+export interface Matchup extends MatchupConfig {
+  overrides: { a?: string | null; b?: string | null };
+  games: Game[];
+  declaredWinner: AB | null;
+}
+
+export interface StageResult {
+  ranks?: string[];
+  advancers?: string[];
+}
+
+export interface TournamentState {
+  config: EventConfig;
+  teams: Record<string, Team>;
+  stages: Record<string, Stage>;
+  groups: Record<string, Group>;
+  matchups: Record<string, Matchup>;
+  /** Keyed by groupId if declared for a group, else stageId. */
+  results: Record<string, StageResult>;
+  /** seq of the last applied (visible) log entry. */
+  cursor: number;
+  /** ts of the last applied log entry (ms). */
+  cursorTs: number;
+}
+
+export interface HalfRef {
+  matchupId: string;
+  game: number;
+  half: 0 | 1;
+}
+
+export type Role = 'organizer' | 'operator' | 'inputter' | 'caster' | 'api';
+export const ROLES: readonly Role[] = ['organizer', 'operator', 'inputter', 'caster', 'api'];
+export const STAFF_ROLES: readonly Role[] = ['organizer', 'operator', 'inputter'];
+export const isStaff = (r: Role) => STAFF_ROLES.includes(r);

@@ -1,0 +1,140 @@
+import { metricsFor } from './metrics';
+import type { AB, Half, I18nText, Lang, Matchup, MetricDef, TournamentState } from './types';
+
+/** Pick a language variant, falling back to primary. */
+export function text(t: I18nText | undefined | null, lang: Lang): string {
+  if (!t) return '';
+  return (t[lang]?.trim() ? t[lang] : t.primary) ?? '';
+}
+
+export const otherSide = (s: AB): AB => (s === 'a' ? 'b' : 'a');
+
+/** Team id occupying a matchup slot: override > fixed team > declared winner/loser of the source matchup. */
+export function resolveSlot(state: TournamentState, m: Matchup, side: AB, depth = 0): string | null {
+  const ov = m.overrides[side];
+  if (ov !== undefined && ov !== null) return ov;
+  const slot = side === 'a' ? m.slotA : m.slotB;
+  if (slot.kind === 'team') return slot.teamId;
+  if (depth > 64) return null;
+  const src = state.matchups[slot.matchupId];
+  if (!src || !src.declaredWinner) return null;
+  const pick = slot.take === 'winner' ? src.declaredWinner : otherSide(src.declaredWinner);
+  return resolveSlot(state, src, pick, depth + 1);
+}
+
+/** Series score: a tally of staff-declared game winners. Never inferred from metrics. */
+export function seriesScore(m: Matchup): { a: number; b: number; draws: number; declared: number } {
+  let a = 0;
+  let b = 0;
+  let draws = 0;
+  for (const g of m.games) {
+    if (g.declaredWinner === 'a') a++;
+    else if (g.declaredWinner === 'b') b++;
+    else if (g.declaredWinner === 'draw') draws++;
+  }
+  return { a, b, draws, declared: a + b + draws };
+}
+
+/** Which matchup side is credited with a metric in a half. */
+export function creditedSide(half: Half, metric: MetricDef): AB | null {
+  if (!half.killer) return null;
+  return metric.side === 'killer' ? half.killer : otherSide(half.killer);
+}
+
+/** Metric value, including a running stopwatch measured at `viewTs` (the viewer's stream time). */
+export function metricValue(half: Half, metric: MetricDef, viewTs?: number): number {
+  const base = half.values[metric.id] ?? 0;
+  const start = half.timers[metric.id];
+  if (start === undefined || viewTs === undefined) return base;
+  return Math.min(metric.max, base + Math.max(0, viewTs - start));
+}
+
+export const isTimerRunning = (half: Half, metricId: string) => half.timers[metricId] !== undefined;
+
+/** Sum of each metric credited to a side across all games of a matchup. */
+export function sideTotals(state: TournamentState, m: Matchup, side: AB, viewTs?: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const def of metricsFor(state.config)) {
+    let sum = 0;
+    for (const g of m.games) for (const h of g.halves) if (creditedSide(h, def) === side) sum += metricValue(h, def, viewTs);
+    out[def.id] = sum;
+  }
+  return out;
+}
+
+/** "Where" label for a matchup: explicit context, else group label, else stage label. */
+export function matchupContext(state: TournamentState, m: Matchup, lang: Lang): string {
+  if (m.context) return text(m.context, lang);
+  if (m.groupId && state.groups[m.groupId]) return text(state.groups[m.groupId]!.label, lang);
+  return text(state.stages[m.stageId]?.label, lang);
+}
+
+export function sortedMatchups(state: TournamentState, stageId?: string): Matchup[] {
+  const stageOrder = (id: string) => state.stages[id]?.order ?? 0;
+  return Object.values(state.matchups)
+    .filter((m) => !stageId || m.stageId === stageId)
+    .sort(
+      (x, y) =>
+        stageOrder(x.stageId) - stageOrder(y.stageId) ||
+        (x.round ?? 0) - (y.round ?? 0) ||
+        (x.order ?? 0) - (y.order ?? 0) ||
+        x.id.localeCompare(y.id),
+    );
+}
+
+export const sortedStages = (state: TournamentState) => Object.values(state.stages).sort((a, b) => a.order - b.order);
+export const groupsOfStage = (state: TournamentState, stageId: string) =>
+  Object.values(state.groups)
+    .filter((g) => g.stageId === stageId)
+    .sort((a, b) => a.order - b.order);
+
+export interface StandingRow {
+  teamId: string;
+  played: number;
+  wins: number;
+  losses: number;
+  totals: Record<string, number>;
+  rank?: number;
+  advances: boolean;
+}
+
+/**
+ * Group table: counts of declared matchup results and metric sums.
+ * Order is the staff-declared rank if any, otherwise the group's team order. The tool does not rank teams.
+ */
+export function groupStandings(state: TournamentState, groupId: string): StandingRow[] {
+  const g = state.groups[groupId];
+  if (!g) return [];
+  const result = state.results[groupId];
+  const rows = new Map<string, StandingRow>(
+    g.teamIds.map((t) => [t, { teamId: t, played: 0, wins: 0, losses: 0, totals: {}, advances: !!result?.advancers?.includes(t) }]),
+  );
+  for (const m of Object.values(state.matchups)) {
+    if (m.groupId !== groupId) continue;
+    for (const side of ['a', 'b'] as const) {
+      const tid = resolveSlot(state, m, side);
+      const row = tid ? rows.get(tid) : undefined;
+      if (!row) continue;
+      const totals = sideTotals(state, m, side);
+      for (const [k, v] of Object.entries(totals)) row.totals[k] = (row.totals[k] ?? 0) + v;
+      if (m.declaredWinner) {
+        row.played++;
+        if (m.declaredWinner === side) row.wins++;
+        else row.losses++;
+      }
+    }
+  }
+  const list = [...rows.values()];
+  if (result?.ranks?.length) {
+    const rank = new Map(result.ranks.map((t, i) => [t, i + 1]));
+    for (const r of list) r.rank = rank.get(r.teamId);
+    list.sort((x, y) => (x.rank ?? 1e9) - (y.rank ?? 1e9));
+  }
+  return list;
+}
+
+/** Matchups that look in progress: some data entered and no declared winner. */
+export function isInProgress(m: Matchup): boolean {
+  if (m.declaredWinner) return false;
+  return m.games.some((g) => g.halves.some((h) => h.killer !== null || Object.keys(h.values).length > 0));
+}

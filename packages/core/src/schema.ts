@@ -1,0 +1,156 @@
+import { z } from 'zod';
+
+// Zod schemas for every log event payload. The worker validates appends with
+// these; clients may use them for form validation.
+
+const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'invalid id');
+const color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+const url = z.string().url().max(2000);
+
+export const I18nTextSchema = z.object({
+  primary: z.string().trim().min(1).max(120),
+  en: z.string().max(120).optional(),
+  ja: z.string().max(120).optional(),
+});
+
+export const MetricDefSchema = z.object({
+  id,
+  label: I18nTextSchema,
+  kind: z.enum(['count', 'time']),
+  side: z.enum(['killer', 'survivor']),
+  min: z.number().int().min(0),
+  max: z.number().int().min(0).max(86_400_000),
+  builtin: z.boolean().optional(),
+});
+
+export const ThemeSchema = z.object({
+  primary: color,
+  accent: color,
+  logoUrl: url.optional(),
+});
+
+export const ConfigPatchSchema = z.object({
+  name: I18nTextSchema.optional(),
+  mode: z.enum(['1v4', '1v1']).optional(),
+  customMetrics: z.array(MetricDefSchema).max(16).optional(),
+  defaultBestOf: z.number().int().min(1).max(9).optional(),
+  theme: ThemeSchema.optional(),
+  sandbox: z.boolean().optional(),
+});
+
+export const TeamSchema = z.object({
+  id,
+  name: I18nTextSchema,
+  short: z.string().max(8),
+  color,
+  logoUrl: url.optional(),
+  players: z.array(I18nTextSchema).max(16).optional(),
+});
+
+export const StageSchema = z.object({
+  id,
+  kind: z.enum(['groups', 'single_elim', 'double_elim', 'custom']),
+  label: I18nTextSchema,
+  order: z.number().int(),
+  bestOf: z.number().int().min(1).max(9),
+});
+
+export const GroupSchema = z.object({
+  id,
+  stageId: id,
+  label: I18nTextSchema,
+  order: z.number().int(),
+  teamIds: z.array(id).max(64),
+});
+
+export const SlotSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('team'), teamId: id.nullable() }),
+  z.object({ kind: z.literal('from'), matchupId: id, take: z.enum(['winner', 'loser']) }),
+]);
+
+export const MatchupConfigSchema = z.object({
+  id,
+  stageId: id,
+  groupId: id.optional(),
+  context: I18nTextSchema.optional(),
+  round: z.number().int().min(0).max(64).optional(),
+  order: z.number().int().optional(),
+  scheduledAt: z.string().max(40).optional(),
+  bestOf: z.number().int().min(1).max(9),
+  slotA: SlotSchema,
+  slotB: SlotSchema,
+});
+
+export const HalfRefSchema = z.object({
+  matchupId: id,
+  game: z.number().int().min(0).max(8),
+  half: z.union([z.literal(0), z.literal(1)]),
+});
+
+const ab = z.enum(['a', 'b']);
+
+export const EventInputSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('config.set'), payload: ConfigPatchSchema }),
+  z.object({ type: z.literal('team.upsert'), payload: TeamSchema }),
+  z.object({ type: z.literal('team.remove'), payload: z.object({ id }) }),
+  z.object({ type: z.literal('stage.upsert'), payload: StageSchema }),
+  z.object({ type: z.literal('stage.remove'), payload: z.object({ id }) }),
+  z.object({ type: z.literal('group.upsert'), payload: GroupSchema }),
+  z.object({ type: z.literal('group.remove'), payload: z.object({ id }) }),
+  z.object({ type: z.literal('matchup.upsert'), payload: MatchupConfigSchema }),
+  z.object({ type: z.literal('matchup.remove'), payload: z.object({ id }) }),
+  z.object({
+    type: z.literal('slot.override'),
+    payload: z.object({ matchupId: id, side: ab, teamId: id.nullable() }),
+  }),
+  z.object({ type: z.literal('half.setKiller'), payload: z.object({ ref: HalfRefSchema, killer: ab.nullable() }) }),
+  z.object({
+    type: z.literal('metric.inc'),
+    payload: z.object({ ref: HalfRefSchema, metric: id, delta: z.number().int().min(-100).max(100) }),
+  }),
+  z.object({
+    type: z.literal('metric.set'),
+    payload: z.object({ ref: HalfRefSchema, metric: id, value: z.number().int().min(0).max(86_400_000) }),
+  }),
+  z.object({ type: z.literal('timer.start'), payload: z.object({ ref: HalfRefSchema, metric: id }) }),
+  z.object({ type: z.literal('timer.stop'), payload: z.object({ ref: HalfRefSchema, metric: id }) }),
+  z.object({
+    type: z.literal('game.setMap'),
+    payload: z.object({ matchupId: id, game: z.number().int().min(0).max(8), map: z.string().max(80) }),
+  }),
+  z.object({
+    type: z.literal('game.declareWinner'),
+    payload: z.object({
+      matchupId: id,
+      game: z.number().int().min(0).max(8),
+      winner: z.enum(['a', 'b', 'draw']).nullable(),
+    }),
+  }),
+  z.object({ type: z.literal('matchup.declareWinner'), payload: z.object({ matchupId: id, winner: ab.nullable() }) }),
+  z.object({
+    type: z.literal('stage.declareResults'),
+    payload: z.object({
+      stageId: id,
+      groupId: id.optional(),
+      ranks: z.array(id).max(64).optional(),
+      advancers: z.array(id).max(64).optional(),
+    }),
+  }),
+  z.object({ type: z.literal('revoke'), payload: z.object({ seq: z.number().int().min(1) }) }),
+]);
+
+export type EventInput = z.infer<typeof EventInputSchema>;
+export type EventType = EventInput['type'];
+export type EventOf<T extends EventType> = Extract<EventInput, { type: T }>;
+
+/** A persisted log entry. `seq` and `ts` are assigned by the server and are both monotonic. */
+export type LogEntry = EventInput & {
+  seq: number;
+  /** Server time in ms since epoch. */
+  ts: number;
+  /** Link id of the author. */
+  actor: string;
+};
+
+export const BATCH_MAX = 200;
+export const EventBatchSchema = z.object({ events: z.array(EventInputSchema).min(1).max(BATCH_MAX) });

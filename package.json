@@ -1,0 +1,12 @@
+{
+  "name": "dbd-tally-obs",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "dev": "npm -w @dto/web run dev",
+    "build": "npm -w @dto/web run build",
+    "test": "npm -w @dto/core run test && npm -w @dto/worker run test",
+    "typecheck": "npm -w @dto/core run typecheck && npm -w @dto/worker run typecheck && npm -w @dto/web run typecheck"
+  }
+}
