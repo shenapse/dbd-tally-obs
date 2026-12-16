@@ -8,6 +8,7 @@ import {
   ROLES,
   SCENES,
   TOKEN_RE,
+  annotateUndone,
   authorize,
   defaultCasterState,
   effectiveCursor,
@@ -16,6 +17,7 @@ import {
   nextReleaseAt,
   randomHex,
   reduce,
+  revokeIndex,
   validateAgainstState,
   type ApiError,
   type CasterResponse,
@@ -61,6 +63,8 @@ interface View {
   /** Delay horizon (delayed readers only). */
   horizon?: number;
   ahead?: boolean;
+  /** Reader delay; > 0 means entries undone within the delay window are pre-hidden (undoneBy hints). */
+  delayMs?: number;
 }
 
 /** Per-socket state that survives hibernation (keep it small: ≤ 2 KiB). */
@@ -157,7 +161,7 @@ export class EventRoom extends DurableObject<Env> {
   private claimCache: Map<string, Claim> | null = null;
   private casterCache = new Map<string, CasterState>();
   /** Reduced state per cursor. A log prefix never changes, so entries never go stale. */
-  private snapshots = new Map<number, TournamentState>();
+  private snapshots = new Map<string, TournamentState>();
 
   /** Test hook: added to the wall clock. */
   clockOffsetMs = 0;
@@ -411,12 +415,13 @@ export class EventRoom extends DurableObject<Env> {
     if (isStaff(reader.role)) return { cursor: head };
     const now = this.now();
     if (reader.role === 'caster') {
-      const ci = effectiveCursor(this.casterState(reader.id), entries, now);
+      const cs = this.casterState(reader.id);
+      const ci = effectiveCursor(cs, entries, now);
       const cursor = Math.min(ci.cursor, head);
-      return { cursor, horizon: ci.horizon, ahead: cursor > ci.horizon };
+      return { cursor, horizon: ci.horizon, ahead: cursor > ci.horizon, delayMs: cs.delayMs };
     }
     const horizon = horizonSeq(entries, now, apiDelay);
-    return { cursor: horizon, horizon, ahead: false };
+    return { cursor: horizon, horizon, ahead: false, delayMs: apiDelay };
   }
 
   /** Entries with after < seq ≤ cursor (seqs are contiguous from 1). */
@@ -424,11 +429,21 @@ export class EventRoom extends DurableObject<Env> {
     return this.entries.slice(Math.max(0, after), Math.max(0, cursor)) as LogEntry[];
   }
 
+  private revIdx: ReturnType<typeof revokeIndex> | null = null;
+
+  /** Entries for a reader: delayed readers get `undoneBy` hints so quickly-undone mistakes never show. */
+  private viewSlice(view: View, after: number, cursor: number): LogEntry[] {
+    const slice = this.slice(after, cursor);
+    if (!view.delayMs) return slice;
+    this.revIdx ??= revokeIndex(this.entries);
+    return annotateUndone(slice, view.delayMs, this.revIdx);
+  }
+
   private logResponse(view: View, after: number): LogResponse {
     const valid = Number.isInteger(after) && after >= 0 && after <= view.cursor;
     const res: LogResponse = {
       reset: !valid,
-      entries: valid ? this.slice(after, view.cursor) : this.slice(0, view.cursor),
+      entries: valid ? this.viewSlice(view, after, view.cursor) : this.viewSlice(view, 0, view.cursor),
       cursor: view.cursor,
     };
     if (view.horizon !== undefined) {
@@ -443,12 +458,13 @@ export class EventRoom extends DurableObject<Env> {
     let state: TournamentState;
     if (view.cursor === this.head) state = this.projector().state;
     else {
-      const cached = this.snapshots.get(view.cursor);
+      const key = `${view.delayMs ?? 0}:${view.cursor}`;
+      const cached = this.snapshots.get(key);
       if (cached) state = cached;
       else {
-        state = reduce(this.slice(0, view.cursor));
+        state = reduce(this.viewSlice(view, 0, view.cursor));
         if (this.snapshots.size >= SNAPSHOT_CACHE) this.snapshots.delete(this.snapshots.keys().next().value!);
-        this.snapshots.set(view.cursor, state);
+        this.snapshots.set(key, state);
       }
     }
     const res: SnapshotResponse = { state, cursor: view.cursor };
@@ -518,6 +534,11 @@ export class EventRoom extends DurableObject<Env> {
       }
     });
     proj.append(entries);
+    if (entries.some((e) => e.type === 'revoke')) {
+      // Undo hints of not-yet-released entries may change.
+      this.revIdx = null;
+      this.snapshots.clear();
+    }
     return entries;
   }
 
@@ -695,7 +716,8 @@ export class EventRoom extends DurableObject<Env> {
     if ((lowering || advancingPast) && !confirm) fail(409, 'confirm_required');
     next.holdCursor = Math.min(next.holdCursor, this.head);
     this.saveCasterState(link.id, next);
-    this.pushToLink(link.id);
+    // Undo hints depend on the delay: a delay change resends the reader's log from scratch.
+    this.pushToLink(link.id, next.delayMs !== cur.delayMs);
     this.scheduleAlarm();
     return this.casterResponse(link.id);
   }
@@ -842,11 +864,12 @@ export class EventRoom extends DurableObject<Env> {
   }
 
   /** After a caster change: send the caster state and the matching log delta to all of the link's sockets. */
-  private pushToLink(linkId: string): void {
+  private pushToLink(linkId: string, reset = false): void {
     const caster = this.casterResponse(linkId);
     for (const { ws, att } of this.sockets()) {
       if (!att.authed || att.linkId !== linkId) continue;
       send(ws, { type: 'caster', ...caster });
+      if (reset) att.sent = -1; // invalid `after` → reset log
       this.pushTo(ws, att);
     }
   }

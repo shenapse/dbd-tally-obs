@@ -150,6 +150,12 @@ export type LogEntry = EventInput & {
   ts: number;
   /** Link id of the author. */
   actor: string;
+  /**
+   * Delayed readers only: this entry was undone (by the revoke with this seq) before it was due
+   * to be shown to the reader. Treat it as inactive while the reader's cursor < undoneBy; once that
+   * revoke is visible, the normal revoke rules apply (so a later redo still works).
+   */
+  undoneBy?: number;
 };
 
 export const BATCH_MAX = 200;

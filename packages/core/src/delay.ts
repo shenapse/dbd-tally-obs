@@ -90,3 +90,56 @@ export function effectiveCursor(cs: Pick<CasterState, 'mode' | 'holdCursor' | 'd
   const cursor = cs.mode === 'hold' ? cs.holdCursor : horizon;
   return { cursor, horizon, ahead: cursor > horizon };
 }
+
+/** Minimal log-entry shape needed to compute undo hints. */
+interface HintEntry extends SeqTs {
+  type: string;
+  payload: unknown;
+}
+
+/**
+ * Index of revokes by target seq, for `annotateUndone`. Build once per log version.
+ */
+export function revokeIndex(entries: readonly HintEntry[]): Map<number, HintEntry[]> {
+  const idx = new Map<number, HintEntry[]>();
+  for (const e of entries) {
+    if (e.type !== 'revoke') continue;
+    const target = (e.payload as { seq: number }).seq;
+    const list = idx.get(target);
+    if (list) list.push(e);
+    else idx.set(target, [e]);
+  }
+  return idx;
+}
+
+/**
+ * For a reader with `delayMs`, mark entries that were already undone by the time they were due
+ * to be released (`ts + delayMs`). Only the log as it stood at that moment is considered, so the
+ * result for an entry never changes afterwards. Returns copies with `undoneBy` = the highest seq
+ * among the revokes that had undone it; entries without such a revoke are returned unchanged.
+ */
+export function annotateUndone<T extends HintEntry>(
+  slice: readonly T[],
+  delayMs: number,
+  index: Map<number, HintEntry[]>,
+): (T & { undoneBy?: number })[] {
+  if (delayMs <= 0 || index.size === 0) return slice as T[];
+  return slice.map((e) => {
+    const revokes = index.get(e.seq);
+    if (!revokes) return e;
+    const limit = e.ts + delayMs;
+    const memo = new Map<number, boolean>();
+    // Is `seq` undone, considering only entries with ts ≤ limit?
+    const undone = (seq: number, depth: number): boolean => {
+      if (depth > 64) return false;
+      const m = memo.get(seq);
+      if (m !== undefined) return m;
+      const r = (index.get(seq) ?? []).some((rv) => rv.ts <= limit && !undone(rv.seq, depth + 1));
+      memo.set(seq, r);
+      return r;
+    };
+    let by = 0;
+    for (const rv of revokes) if (rv.ts <= limit && !undone(rv.seq, 1)) by = Math.max(by, rv.seq);
+    return by > 0 ? { ...e, undoneBy: by } : e;
+  });
+}

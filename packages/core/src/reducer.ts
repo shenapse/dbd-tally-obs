@@ -36,6 +36,10 @@ const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(mi
  */
 export function inactiveSeqs(entries: readonly LogEntry[]): Set<number> {
   const inactive = new Set<number>();
+  // Entries undone before a delayed reader was due to see them stay hidden until that undo is visible.
+  // Seeded first so that a hidden revoke does not itself undo its target.
+  const cursor = entries[entries.length - 1]?.seq ?? 0;
+  for (const e of entries) if (e.undoneBy !== undefined && e.undoneBy > cursor) inactive.add(e.seq);
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i]!;
     if (e.type === 'revoke' && !inactive.has(e.seq)) inactive.add(e.payload.seq);
@@ -206,18 +210,23 @@ export class Projector {
   }
 
   append(entries: readonly LogEntry[]): void {
+    const before = this.cursor;
     let needFull = false;
     for (const e of entries) {
       const last = this.entries[this.entries.length - 1];
       if (last && e.seq <= last.seq) continue; // duplicate delivery
       this.entries.push(e);
-      if (e.type === 'revoke') needFull = true;
+      if (e.type === 'revoke' || e.undoneBy !== undefined) needFull = true;
       else if (!needFull) {
         applyEvent(this.state, e, e.ts);
         this.state.cursor = e.seq;
         this.state.cursorTs = e.ts;
       }
     }
+    // An undo that was pre-applied via `undoneBy` just became visible: normal rules take over.
+    const after = this.cursor;
+    if (!needFull && after > before && this.entries.some((x) => x.undoneBy !== undefined && x.undoneBy > before && x.undoneBy <= after))
+      needFull = true;
     if (needFull) this.recompute();
   }
 

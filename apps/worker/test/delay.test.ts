@@ -53,7 +53,7 @@ describe('caster delay', () => {
     expect((await org.get('/log')).body.horizon).toBeUndefined();
   });
 
-  it('a mistake revoked within the window is corrected once both are released', async () => {
+  it('a mistake revoked within the window is never shown to the caster', async () => {
     const { eventId, org, caster } = await setup();
     await org.append(inc());
     const wrong = (await org.append(inc(3))).body.entries[0].seq; // mistake: 1 → 4
@@ -63,7 +63,11 @@ describe('caster delay', () => {
 
     // The revoke is not released before its own delay.
     await advanceClock(eventId, DELAY - 1_000);
-    expect((await caster.get('/log')).body.cursor).toBe(wrong);
+    const mid = (await caster.get('/log')).body;
+    expect(mid.cursor).toBe(wrong);
+    // The mistaken entry is released, but pre-hidden by its (not yet released) undo.
+    expect(mid.entries.find((e: { seq: number }) => e.seq === wrong).undoneBy).toBe(fix);
+    expect(gensOf((await caster.get('/snapshot')).body)).toBe(1);
 
     await advanceClock(eventId, 3_500);
     const snap = (await caster.get('/snapshot')).body;
