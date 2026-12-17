@@ -1,6 +1,6 @@
 import { parseDoubleElimId } from './generators/doubleElim';
 import { metricsFor } from './metrics';
-import type { AB, Half, I18nText, Lang, Matchup, MetricDef, TournamentState } from './types';
+import type { AB, EventConfig, Game, Half, I18nText, Lang, Matchup, MetricDef, TournamentState } from './types';
 
 /** Pick a language variant, falling back to primary. */
 export function text(t: I18nText | undefined | null, lang: Lang): string {
@@ -36,6 +36,20 @@ export function seriesScore(m: Matchup): { a: number; b: number; draws: number; 
   return { a, b, draws, declared: a + b + draws };
 }
 
+/** The declared games settle the series: the lead is out of reach, or every game is declared. Names no winner. */
+export function isSeriesSettled(m: Matchup): boolean {
+  const { a, b, declared } = seriesScore(m);
+  const remaining = m.games.length - declared;
+  return remaining === 0 || Math.abs(a - b) > remaining;
+}
+
+/** The declared matchup winner has fewer declared game wins than the other side (e.g. a forfeit, or a misclick). */
+export function winnerTrailsSeries(m: Matchup): boolean {
+  if (!m.declaredWinner) return false;
+  const sc = seriesScore(m);
+  return sc[m.declaredWinner] < sc[otherSide(m.declaredWinner)];
+}
+
 /** Which matchup side is credited with a metric in a half. */
 export function creditedSide(half: Half, metric: MetricDef): AB | null {
   if (!half.killer) return null;
@@ -51,6 +65,45 @@ export function metricValue(half: Half, metric: MetricDef, viewTs?: number): num
 }
 
 export const isTimerRunning = (half: Half, metricId: string) => half.timers[metricId] !== undefined;
+
+export interface ComparedValue {
+  /** null = nothing entered yet (or no killer side set), as opposed to an entered 0. */
+  value: number | null;
+  running: boolean;
+}
+
+export interface ComparedMetric {
+  def: MetricDef;
+  a: ComparedValue;
+  b: ComparedValue;
+  /** The side with the larger number and by how much; null while a value is missing or running, or when equal. */
+  diff: { side: AB; amount: number } | null;
+}
+
+/**
+ * Both teams' metrics in one game, side by side. Sides swap killer between halves, so each team is
+ * credited with every metric in exactly one half. Larger is not "better": this names no winner.
+ */
+export function compareGame(config: Pick<EventConfig, 'mode' | 'customMetrics'>, game: Game, viewTs?: number): ComparedMetric[] {
+  return metricsFor(config).map((def) => {
+    const valueOf = (side: AB): ComparedValue => {
+      const half = game.halves.find((h) => creditedSide(h, def) === side);
+      const running = !!half && isTimerRunning(half, def.id);
+      if (!half || (half.values[def.id] === undefined && !running)) return { value: null, running };
+      return { value: metricValue(half, def, viewTs), running };
+    };
+    const a = valueOf('a');
+    const b = valueOf('b');
+    let diff: ComparedMetric['diff'] = null;
+    if (a.value !== null && b.value !== null && !a.running && !b.running) {
+      // Times are shown in centiseconds; subtract what is shown so the numbers always add up.
+      const shown = (v: number) => (def.kind === 'time' ? Math.floor(v / 10) * 10 : v);
+      const d = shown(a.value) - shown(b.value);
+      if (d !== 0) diff = { side: d > 0 ? 'a' : 'b', amount: Math.abs(d) };
+    }
+    return { def, a, b, diff };
+  });
+}
 
 /** Sum of each metric credited to a side across all games of a matchup. */
 export function sideTotals(state: TournamentState, m: Matchup, side: AB, viewTs?: number): Record<string, number> {
@@ -159,4 +212,32 @@ export function currentGameHalf(m: Matchup): { game: number; half: 0 | 1; marked
 export function isInProgress(m: Matchup): boolean {
   if (m.declaredWinner) return false;
   return m.games.some((g) => g.halves.some((h) => h.killer !== null || Object.keys(h.values).length > 0));
+}
+
+/** Anything recorded from play in one game: killer sides, metrics, timers or a declared winner. Picks don't count. */
+export function hasGameData(g: Game): boolean {
+  return (
+    g.declaredWinner !== null ||
+    g.halves.some((h) => h.killer !== null || Object.keys(h.values).length > 0 || Object.keys(h.timers).length > 0)
+  );
+}
+
+/** Anything recorded from play: killer sides, metrics, timers, a live marker or declared winners. Planned picks don't count. */
+export function hasMatchData(m: Matchup): boolean {
+  return m.declaredWinner !== null || !!m.live || m.games.some(hasGameData);
+}
+
+/**
+ * Matchups with recorded data whose known teams differ between two states, e.g. before and after
+ * changing the winner of a matchup that feeds them. Filling a TBD slot is not a change.
+ */
+export function retargetedMatchups(before: TournamentState, after: TournamentState): Matchup[] {
+  return sortedMatchups(before).filter((m) => {
+    const next = after.matchups[m.id];
+    if (!next || !hasMatchData(m)) return false;
+    return (['a', 'b'] as const).some((side) => {
+      const was = resolveSlot(before, m, side);
+      return was !== null && was !== resolveSlot(after, next, side);
+    });
+  });
 }

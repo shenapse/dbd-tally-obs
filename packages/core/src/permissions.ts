@@ -11,6 +11,7 @@ export const INPUT_TYPES: ReadonlySet<EventType> = new Set<EventType>([
   'game.setMap',
   'game.setPick',
   'game.declareWinner',
+  'matchup.declareWinner',
   'matchup.setLive',
 ]);
 

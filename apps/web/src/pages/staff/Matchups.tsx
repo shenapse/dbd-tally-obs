@@ -5,7 +5,7 @@ import { cleanI18n, shortMatchupLabel, sideName } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
 import { Empty, Field, I18nTextField } from '../../components/common';
 import { GamePicks } from '../../components/GamePicks';
-import { DeclareMatchupWinner, SeriesScore } from '../../components/MatchupBits';
+import { OpenInInput, SeriesScore } from '../../components/MatchupBits';
 import { StagePicker } from '../../components/StagePicker';
 
 export function Matchups() {
@@ -70,10 +70,11 @@ export function Matchups() {
                 <td className={m.declaredWinner === 'b' ? 'winner' : ''}>{sideName(s.state, m, 'b', lang, t('common.tbd'))}</td>
                 <td>BO{m.bestOf}</td>
                 <td className="small">{m.scheduledAt ? m.scheduledAt.replace('T', ' ').slice(0, 16) : ''}</td>
-                <td>
-                  <DeclareMatchupWinner m={m} compact />
+                <td className={m.declaredWinner ? 'winner' : ''}>
+                  {m.declaredWinner ? sideName(s.state, m, m.declaredWinner, lang, m.declaredWinner.toUpperCase()) : t('common.none')}
                 </td>
                 <td className="row">
+                  <OpenInInput m={m} />
                   <button className="btn-sm" onClick={() => setEditing(toConfig(m.id))}>
                     {t('common.edit')}
                   </button>

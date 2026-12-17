@@ -8,7 +8,9 @@ import {
   killerPickChange,
   mapsForKiller,
   participantCallText,
+  picksAfter,
   reduce,
+  resolvePickChange,
   validateAgainstState,
   type EventInput,
   type GamePickChange,
@@ -138,6 +140,44 @@ describe('helpers', () => {
     expect(killerPickChange(config, coal, 'doctor')).toEqual({ killerId: 'doctor', mapId: 'lery' });
     expect(killerPickChange(config, coal, 'trapper')).toEqual({ killerId: 'trapper' });
     expect(killerPickChange(config, coal, null)).toEqual({ killerId: null });
+  });
+  it('resolvePickChange turns a form into one change', () => {
+    const r = (chosen: GamePickChange, ...before: EventInput[]) => resolvePickChange(config, game(proj(...before)), chosen);
+    const nurseCoal = setPick({ killerId: 'nurse', mapId: 'coal' });
+    const trapperLery = setPick({ killerId: 'trapper', mapId: 'lery' });
+    // nothing touched, or chosen back to what it was
+    expect(r({}, nurseCoal)).toEqual({});
+    expect(r({ killerId: 'nurse', mapId: 'coal' }, nurseCoal)).toEqual({});
+    expect(r({ killerId: null, mapId: null })).toEqual({});
+    // the map follows the killer
+    expect(r({ killerId: 'trapper' }, nurseCoal)).toEqual({ killerId: 'trapper' });
+    expect(r({ killerId: 'doctor' }, nurseCoal)).toEqual({ killerId: 'doctor', mapId: 'lery' });
+    expect(r({ killerId: 'nurse' }, trapperLery)).toEqual({ killerId: 'nurse', mapId: null });
+    // a chosen map wins if it goes with the killer, else it is dropped
+    expect(r({ killerId: 'nurse', mapId: 'game' }, trapperLery)).toEqual({ killerId: 'nurse', mapId: 'game' });
+    expect(r({ killerId: 'doctor', mapId: 'game' }, nurseCoal)).toEqual({ killerId: 'doctor', mapId: 'lery' });
+    expect(r({ killerId: 'doctor', mapId: null }, nurseCoal)).toEqual({ killerId: 'doctor', mapId: null });
+    expect(r({ mapId: 'game' }, nurseCoal)).toEqual({ mapId: 'game' });
+    expect(r({ mapId: 'lery' }, nurseCoal)).toEqual({});
+    // entries that left the pool meanwhile are ignored
+    expect(r({ killerId: 'zz', mapId: 'zz' }, nurseCoal)).toEqual({});
+    // a typed map can be cleared
+    const typed = game(proj({ type: 'config.set', payload: { killers: [], maps: [] } }, { type: 'game.setMap', payload: { matchupId: 'm1', game: 0, map: 'Haddonfield' } }, pools));
+    expect(resolvePickChange(config, typed, { mapId: null })).toEqual({ mapId: null });
+  });
+  it('every resolved change is accepted and previewed as applied', () => {
+    const killerIds = [undefined, null, 'nurse', 'doctor', 'trapper'];
+    const mapIds = [undefined, null, 'lery', 'coal', 'game'];
+    const starts: EventInput[][] = [[], [setPick({ killerId: 'nurse', mapId: 'coal' })], [setPick({ killerId: 'trapper', mapId: 'lery' })], [setPick({ mapId: 'game' })]];
+    for (const start of starts)
+      for (const killerId of killerIds)
+        for (const mapId of mapIds) {
+          const before = game(proj(...start));
+          const change = resolvePickChange(config, before, { killerId, mapId });
+          if (!Object.keys(change).length) continue;
+          expect(v(setPick(change), ...start)).toBeNull();
+          expect(game(proj(...start, setPick(change)))).toMatchObject(picksAfter(config, before, change));
+        }
   });
   it('pools are copied into rehearsals; picks are not', () => {
     const seeded = new LogBuilder();

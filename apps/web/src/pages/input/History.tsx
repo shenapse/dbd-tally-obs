@@ -1,8 +1,9 @@
-import { eventMatchupId, type LogEntry, type Matchup } from '@dto/core';
+import { eventMatchupId, reduce, type LogEntry, type Matchup } from '@dto/core';
 import { useI18n } from '../../i18n';
 import { activeRevokerOf, describeEntry } from '../../lib/describe';
 import { fmtTime } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
+import { useConfirmRetarget } from '../../lib/useConfirmRetarget';
 import { Empty } from '../../components/common';
 
 const MAX_ROWS = 300;
@@ -12,6 +13,7 @@ export function History({ m, canUndo, actorLabel }: { m: Matchup; canUndo: boole
   const { t, lang } = useI18n();
   const s = useStream();
   const p = s.projector;
+  const confirmRetarget = useConfirmRetarget();
   const lookup = (seq: number) => p.bySeq(seq);
 
   const rows: LogEntry[] = [];
@@ -20,10 +22,19 @@ export function History({ m, canUndo, actorLabel }: { m: Matchup; canUndo: boole
     if (eventMatchupId(e, lookup) === m.id) rows.push(e);
   }
 
-  const undo = (seq: number) => s.append([{ type: 'revoke', payload: { seq } }]);
-  const redo = (seq: number) => {
-    const r = activeRevokerOf(p, seq);
-    if (r) void s.append([{ type: 'revoke', payload: { seq: r.seq } }]);
+  const revoke = (seq: number, e: LogEntry) => {
+    const ev = { type: 'revoke', payload: { seq } } as const;
+    // Undoing or redoing a matchup winner can swap teams further down the bracket.
+    if (e.type === 'matchup.declareWinner') {
+      const after = reduce([...p.entries, { ...ev, seq: p.cursor + 1, ts: Date.now(), actor: e.actor }]);
+      if (!confirmRetarget(after)) return;
+    }
+    void s.append([ev]);
+  };
+  const undo = (e: LogEntry) => revoke(e.seq, e);
+  const redo = (e: LogEntry) => {
+    const r = activeRevokerOf(p, e.seq);
+    if (r) revoke(r.seq, e);
   };
 
   return (
@@ -47,11 +58,11 @@ export function History({ m, canUndo, actorLabel }: { m: Matchup; canUndo: boole
                 {!isRevoke && canUndo && (
                   <span className="hist-actions">
                     {active ? (
-                      <button className="btn-sm" onClick={() => undo(e.seq)} aria-label={`${t('input.undo')} #${e.seq}`}>
+                      <button className="btn-sm" onClick={() => undo(e)} aria-label={`${t('input.undo')} #${e.seq}`}>
                         {t('input.undo')}
                       </button>
                     ) : (
-                      <button className="btn-sm" onClick={() => redo(e.seq)} disabled={!activeRevokerOf(p, e.seq)} aria-label={`${t('input.redo')} #${e.seq}`}>
+                      <button className="btn-sm" onClick={() => redo(e)} disabled={!activeRevokerOf(p, e.seq)} aria-label={`${t('input.redo')} #${e.seq}`}>
                         {t('input.redo')}
                       </button>
                     )}

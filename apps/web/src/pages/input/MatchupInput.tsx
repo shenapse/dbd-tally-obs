@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { creditedSide, currentGameHalf, matchupContext, metricsFor, type EventInput, type GameWinner, type Matchup } from '@dto/core';
+import { creditedSide, currentGameHalf, matchupContext, metricsFor, type EventInput, type Matchup } from '@dto/core';
 import { useI18n } from '../../i18n';
 import { sideColor, sideName } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
-import { GamePicks } from '../../components/GamePicks';
-import { SeriesScore } from '../../components/MatchupBits';
+import { DeclareMatchupWinner, SeriesScore } from '../../components/MatchupBits';
 import { onTabListKeyDown } from '../../components/common';
 import { MatchupTextsPanel } from '../../components/Texts';
+import { GameCompare } from './GameCompare';
+import { GamePickEditor } from './GamePickEditor';
 import { HalfPanel } from './HalfPanel';
 import { History } from './History';
 import { ClaimBadge, ClaimControls, type Claims } from './InputConsole';
@@ -53,8 +54,6 @@ export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [canEdit, g, gi, activeHalf, m.id, s]);
 
-  const declareGame = (winner: GameWinner) => s.append([{ type: 'game.declareWinner', payload: { matchupId: m.id, game: gi, winner } }]);
-
   return (
     <div className="stack">
       <section className="card match-head">
@@ -85,6 +84,7 @@ export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
           )}
         </div>
         {canEdit && <p className="hint">{t('live.hint')}</p>}
+        <DeclareMatchupWinner m={m} disabled={!canEdit} />
         {!canEdit && <p className="notice warn">{t('input.readOnly')}</p>}
       </section>
 
@@ -112,28 +112,9 @@ export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
 
       {g && (
         <>
-          <section className="card row wrap game-bar">
-            <GamePicks m={m} game={gi} disabled={!canEdit} />
-            <div className="field">
-              <span>{t('input.declareGame')}</span>
-              <div className="row tight">
-                {(['a', 'b', 'draw'] as const).map((w) => (
-                  <button
-                    key={w}
-                    type="button"
-                    disabled={!canEdit}
-                    className={g.declaredWinner === w ? 'btn-win' : ''}
-                    aria-pressed={g.declaredWinner === w}
-                    onClick={() => declareGame(w)}
-                  >
-                    {w === 'draw' ? t('common.draw') : sideName(s.state, m, w, lang, w.toUpperCase())}
-                  </button>
-                ))}
-                <button type="button" className="btn-ghost" disabled={!canEdit || g.declaredWinner === null} onClick={() => declareGame(null)}>
-                  {t('input.clearWinner')}
-                </button>
-              </div>
-            </div>
+          <section className="card stack">
+            <GamePickEditor key={gi} m={m} game={gi} canEdit={canEdit} />
+            <GameCompare m={m} game={gi} canEdit={canEdit} />
           </section>
           <div className="halves">
             {([0, 1] as const).map((h) => (

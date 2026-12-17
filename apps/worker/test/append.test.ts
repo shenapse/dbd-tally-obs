@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { EventInput } from '@dto/core';
 import { M, client, createEvent, createLink, inc, ref, setupMatchup } from './helpers';
 
 async function setup() {
@@ -79,8 +80,25 @@ describe('append', () => {
     const r = await inp.append({ type: 'config.set', payload: { defaultBestOf: 5 } });
     expect(r.status).toBe(403);
     expect(r.body.error).toBe('forbidden');
-    const r2 = await inp.append({ type: 'matchup.declareWinner', payload: { matchupId: M, winner: 'a' } });
+    const r2 = await inp.append({ type: 'matchup.upsert', payload: { id: M, stageId: 's1', bestOf: 3, slotA: { kind: 'team', teamId: 'ta' }, slotB: { kind: 'team', teamId: 'tb' } } });
     expect(r2.status).toBe(403);
+    const r3 = await inp.append({ type: 'stage.declareResults', payload: { stageId: 's1', advancers: ['ta'] } });
+    expect(r3.status).toBe(403);
+  });
+
+  it('inputters declare and undo the matchup winner only while they hold the claim', async () => {
+    const { inp, inp2, org } = await setup();
+    const declare: EventInput = { type: 'matchup.declareWinner', payload: { matchupId: M, winner: 'a' } };
+    const winner = async () => (await org.get('/snapshot')).body.state.matchups[M].declaredWinner;
+    expect((await inp.append(declare)).body.error).toBe('claim_required');
+    await inp.post('/claims', { matchupId: M });
+    const r = await inp.append(declare);
+    expect(r.status).toBe(200);
+    expect(await winner()).toBe('a');
+    const undo: EventInput = { type: 'revoke', payload: { seq: r.body.entries[0].seq } };
+    expect((await inp2.append(undo)).body.error).toBe('claim_required');
+    expect((await inp.append(undo)).status).toBe(200);
+    expect(await winner()).toBeNull();
   });
 
   it('operators cannot change event config; casters cannot write', async () => {

@@ -3,8 +3,9 @@
 Tournament tally & stream-overlay tool for Dead by Daylight events (1v4 and 1v1), in English and Japanese.
 
 - **Any format:** groups (with a round-robin helper), single or double elimination, and combinations of them.
-- **Killer and map pools (optional):** the organizer ticks the killers and maps in play, and clicks which maps each killer may be played on. Staff pick both per game from dropdowns.
+- **Killer and map pools (optional):** the organizer ticks the killers and maps in play, and clicks which maps each killer may be played on. Staff pick both per game from dropdowns. In the input console, picks that are already set are locked behind **Change**, which saves killer and map together as one undoable step.
 - **Roles via secret links:** organizer, operator, inputter, caster, and read-only API keys.
+- **Match results in the input console:** whoever runs a matchup claims it, then enters stats, compares both teams side by side per game, and declares the game and matchup winners there. Matchups and Bracket cover who plays whom and show results read-only, with a link to the console. Group ranks and advancers are declared in Stage results.
 - **Append-only event log:** live +/- counters, chase stopwatches and undo/redo. Every change is kept in the history.
 - **Delay-safe overlays:** each caster link has a stream delay. The server never sends an overlay (or the caster's control page) anything newer than *now − delay*. Casters can hold and step through updates; "show all" needs an explicit confirm.
 - **No built-in judging:** the tool knows the metrics but never decides a winner. Staff declare game and matchup winners, group ranks and advancers. The tool only tallies what was declared.

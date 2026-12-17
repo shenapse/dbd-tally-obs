@@ -55,7 +55,7 @@ const ctx = (role: Role, claims: [string, string][] = [['m1', 'me']]): AuthConte
 describe('type sets', () => {
   it('input, config and declaration sets are as documented', () => {
     expect([...INPUT_TYPES].sort()).toEqual(
-      ['half.setKiller', 'metric.inc', 'metric.set', 'timer.start', 'timer.stop', 'game.setMap', 'game.setPick', 'game.declareWinner', 'matchup.setLive'].sort(),
+      ['half.setKiller', 'metric.inc', 'metric.set', 'timer.start', 'timer.stop', 'game.setMap', 'game.setPick', 'game.declareWinner', 'matchup.declareWinner', 'matchup.setLive'].sort(),
     );
     expect([...DECLARATION_TYPES].sort()).toEqual(['game.declareWinner', 'matchup.declareWinner', 'stage.declareResults'].sort());
     for (const t of CONFIG_TYPES) expect(INPUT_TYPES.has(t)).toBe(false);
