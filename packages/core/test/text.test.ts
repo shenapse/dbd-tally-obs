@@ -38,7 +38,7 @@ describe('audience texts', () => {
     expect(en.text).toBe('[Semi-final] Set 1 1st half result | Killer: Alpha (Hook stages: 8 / Fresh hooks: 4) | Survivors: Bravo (Gens: 3)');
     expect(en.compact).toBe('[Semi-final] S1 H1 | Alpha(K) 8/4 | Bravo(S) 3');
     const ja = halfResultText(s, 'm', 0, 0, 'ja')!;
-    expect(ja.text).toBe('【準決勝】第1セット・第1試合の結果｜キラー側：アルファ（フック段階：8／初吊り：4）｜サバイバー側：Bravo（発電機：3）');
+    expect(ja.text).toBe('【準決勝】第1セット・第1試合の結果｜キラー側：アルファ（フックステージ：8／初吊り：4）｜サバイバー側：Bravo（発電機：3）');
     expect(ja.compact).toContain('第1セット・第1試合｜');
     expect(halfResultText(s, 'm', 0, 1, 'ja')!.text).toContain('第1セット・第2試合の結果｜キラー側：Bravo');
     expect(participantCallText(s, 'm', 'ja', { game: 0, half: 1 })).toContain('第1セット・第2試合\nキラー側：Bravo／サバイバー側：アルファ');

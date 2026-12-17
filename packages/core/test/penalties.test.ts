@@ -138,7 +138,7 @@ describe('texts', () => {
     const s = state(on(), hooks(6), hooks(0, 1), set('killer', 0.5), set('killer', 0.5, 1));
     expect(halfResultText(s, 'm1', 0, 0, 'en')!.text).toContain('Hook stages: 5.5 [−0.5 penalty] / Fresh hooks: 0');
     expect(halfResultText(s, 'm1', 0, 0, 'en')!.compact).toContain('T1(K) 5.5[−0.5 pen.]/0');
-    expect(halfResultText(s, 'm1', 0, 0, 'ja')!.text).toContain('フック段階：5.5［ペナルティ−0.5］');
+    expect(halfResultText(s, 'm1', 0, 0, 'ja')!.text).toContain('フックステージ：5.5［ペナルティ−0.5］');
     expect(gameResultText(s, 'm1', 0, 'en')!.text).toContain('Hook stages: −0.5 [−0.5 penalty]');
   });
 });

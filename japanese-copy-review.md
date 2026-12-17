@@ -6,7 +6,7 @@ The implemented hierarchy is 対戦 → セット → 試合. Each set contains 
 
 > **Final output example**
 >
-> 【準決勝】第1セット・第1試合の結果｜キラー側：アルファ（フック段階：8／初吊り：4）｜サバイバー側：Bravo（発電機：3）
+> 【準決勝】第1セット・第1試合の結果｜キラー側：アルファ（フックステージ：8／初吊り：4）｜サバイバー側：Bravo（発電機：3）
 
 ## Original review of generated text
 
