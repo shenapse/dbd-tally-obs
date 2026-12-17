@@ -1,5 +1,5 @@
 import { metricById } from './metrics';
-import { killerById, mapById } from './pools';
+import { killerById, mapById, picksAfter } from './pools';
 import type { EventInput, LogEntry } from './schema';
 import type { EventConfig, Game, Half, Matchup, TournamentState } from './types';
 
@@ -178,21 +178,8 @@ export function applyEvent(state: TournamentState, ev: EventInput, ts: number): 
       return;
     }
     case 'game.setPick': {
-      const { matchupId, game, killerId, mapId } = ev.payload;
-      const g = state.matchups[matchupId]?.games[game];
-      if (!g) return;
-      if (killerId === null) g.killerPick = null;
-      const k = killerById(state.config, killerId);
-      if (k) g.killerPick = { id: k.id, name: k.name };
-      if (mapId === null) {
-        g.mapPick = null;
-        g.map = '';
-      }
-      const mp = mapById(state.config, mapId);
-      if (mp) {
-        g.mapPick = { id: mp.id, name: mp.name };
-        g.map = mp.name.primary;
-      }
+      const g = state.matchups[ev.payload.matchupId]?.games[ev.payload.game];
+      if (g) Object.assign(g, picksAfter(state.config, g, ev.payload));
       return;
     }
     case 'game.declareWinner': {

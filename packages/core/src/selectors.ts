@@ -214,17 +214,17 @@ export function isInProgress(m: Matchup): boolean {
   return m.games.some((g) => g.halves.some((h) => h.killer !== null || Object.keys(h.values).length > 0));
 }
 
+/** Anything recorded from play in one game: killer sides, metrics, timers or a declared winner. Picks don't count. */
+export function hasGameData(g: Game): boolean {
+  return (
+    g.declaredWinner !== null ||
+    g.halves.some((h) => h.killer !== null || Object.keys(h.values).length > 0 || Object.keys(h.timers).length > 0)
+  );
+}
+
 /** Anything recorded from play: killer sides, metrics, timers, a live marker or declared winners. Planned picks don't count. */
 export function hasMatchData(m: Matchup): boolean {
-  return (
-    m.declaredWinner !== null ||
-    !!m.live ||
-    m.games.some(
-      (g) =>
-        g.declaredWinner !== null ||
-        g.halves.some((h) => h.killer !== null || Object.keys(h.values).length > 0 || Object.keys(h.timers).length > 0),
-    )
-  );
+  return m.declaredWinner !== null || !!m.live || m.games.some(hasGameData);
 }
 
 /**

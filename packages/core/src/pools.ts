@@ -35,7 +35,45 @@ export function killerPickChange(config: Pools, game: Game, killerId: string | n
   return current ? { killerId, mapId: null } : { killerId };
 }
 
+/**
+ * The whole `game.setPick` change for what staff chose in an unsaved form (omitted = not touched).
+ * The map follows the killer as in `killerPickChange`, unless a map that goes with it (or none) was
+ * chosen too. Values that already apply are left out, so `{}` means there is nothing to save.
+ */
+export function resolvePickChange(config: Pools, game: Game, chosen: GamePickChange): GamePickChange {
+  const { killerId, mapId } = chosen;
+  const current = game.killerPick?.id ?? null;
+  const newKiller = killerId !== undefined && killerId !== current && (killerId === null || !!killerById(config, killerId));
+  const change = newKiller ? killerPickChange(config, game, killerId) : {};
+  const maps = mapsForKiller(config, newKiller ? killerId : current);
+  if (mapId === null || maps.some((m) => m.id === mapId)) change.mapId = mapId;
+  // A map typed in older logs has no id, so clearing it is a change.
+  const unchanged = change.mapId === null ? !game.mapPick && !game.map : change.mapId === game.mapPick?.id;
+  if (unchanged) delete change.mapId;
+  return change;
+}
+
+export type GamePicks = Pick<Game, 'killerPick' | 'mapPick' | 'map'>;
+
+/** A game's picks once `change` is applied. Ids that are not in the pools are ignored. */
+export function picksAfter(config: Pools, game: GamePicks, change: GamePickChange): GamePicks {
+  const out: GamePicks = { killerPick: game.killerPick, mapPick: game.mapPick, map: game.map };
+  if (change.killerId === null) out.killerPick = null;
+  const k = killerById(config, change.killerId);
+  if (k) out.killerPick = { id: k.id, name: k.name };
+  if (change.mapId === null) {
+    out.mapPick = null;
+    out.map = '';
+  }
+  const mp = mapById(config, change.mapId);
+  if (mp) {
+    out.mapPick = { id: mp.id, name: mp.name };
+    out.map = mp.name.primary;
+  }
+  return out;
+}
+
 /** Name of the killer picked for a game, or ''. */
-export const gameKillerName = (g: Game, lang: Lang): string => (g.killerPick ? text(g.killerPick.name, lang) : '');
+export const gameKillerName = (g: GamePicks, lang: Lang): string => (g.killerPick ? text(g.killerPick.name, lang) : '');
 /** Name of the map of a game (picked, or typed in older logs), or ''. */
-export const gameMapName = (g: Game, lang: Lang): string => (g.mapPick ? text(g.mapPick.name, lang) : g.map.trim());
+export const gameMapName = (g: GamePicks, lang: Lang): string => (g.mapPick ? text(g.mapPick.name, lang) : g.map.trim());
