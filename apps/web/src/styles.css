@@ -54,6 +54,7 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .btn-ghost { background: transparent; }
 .btn-sm { padding: 0.2rem 0.6rem; min-height: 1.9rem; font-size: 0.88rem; }
 .btn-win, button.btn-win { background: var(--win); color: #1a1400; border-color: var(--win); font-weight: 700; }
+button.btn-win:hover:not(:disabled) { background: var(--win); border-color: #fff; }
 input, select, textarea {
   font: inherit; color: var(--text); background: #0f131b; border: 1px solid var(--border); border-radius: var(--radius);
   padding: 0.4rem 0.6rem; min-height: 2.25rem; max-width: 100%;
