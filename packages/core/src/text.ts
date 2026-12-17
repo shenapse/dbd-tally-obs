@@ -29,8 +29,9 @@ export function fitText(g: GeneratedText, maxChars?: number): string {
 const W = {
   en: {
     tbd: 'TBD',
-    game: (n: number) => `Game ${n}`,
-    gameShort: (n: number) => `G${n}`,
+    game: (n: number) => `Set ${n}`,
+    gameHalfSep: ' ',
+    gameShort: (n: number) => `S${n}`,
     half: (h: 0 | 1) => (h === 0 ? '1st half' : '2nd half'),
     halfShort: (h: 0 | 1) => (h === 0 ? 'H1' : 'H2'),
     killer: 'Killer',
@@ -42,9 +43,9 @@ const W = {
     bar: ' | ',
     ctx: (c: string) => (c ? `[${c}] ` : ''),
     halfResult: 'result',
-    gameResult: (n: number) => `Game ${n} result`,
+    gameResult: (n: number) => `Set ${n} result`,
     wins: (t: string) => `${t} wins`,
-    winsGame: (t: string) => `${t} wins the game`,
+    winsGame: (t: string) => `${t} wins the set`,
     winsMatch: (t: string) => `${t} wins the matchup!`,
     draw: 'Draw',
     series: (a: number, b: number) => `Series ${a}–${b}`,
@@ -62,33 +63,34 @@ const W = {
   },
   ja: {
     tbd: '未定',
-    // Same terms as the UI: 第N試合 (game) / N本目 (half).
-    game: (n: number) => `第${n}試合`,
-    gameShort: (n: number) => `第${n}試合`,
-    half: (h: 0 | 1) => `${h + 1}本目`,
-    halfShort: (h: 0 | 1) => `${h + 1}本目`,
-    killer: 'キラー',
-    survivors: 'サバイバー',
+    // Same terms as the UI: 第Nセット (game) / 第N試合 (half).
+    game: (n: number) => `第${n}セット`,
+    gameHalfSep: '・',
+    gameShort: (n: number) => `第${n}セット`,
+    half: (h: 0 | 1) => `第${h + 1}試合`,
+    halfShort: (h: 0 | 1) => `第${h + 1}試合`,
+    killer: 'キラー側',
+    survivors: 'サバイバー側',
     k: 'K',
     s: 'S',
     sep: '：',
     join: '／',
     bar: '｜',
     ctx: (c: string) => (c ? `【${c}】` : ''),
-    halfResult: '結果',
-    gameResult: (n: number) => `第${n}試合結果`,
+    halfResult: 'の結果',
+    gameResult: (n: number) => `第${n}セットの結果`,
     wins: (t: string) => `${t}の勝利`,
     winsGame: (t: string) => `${t}の勝利`,
     winsMatch: (t: string) => `${t}の勝利！`,
     draw: '引き分け',
-    series: (a: number, b: number) => `シリーズ ${a}-${b}`,
-    call: '試合案内',
+    series: (a: number, b: number, teams: Record<AB, string>) => `通算 ${teams.a} ${a}-${b} ${teams.b}`,
+    call: '対戦案内',
     start: '開始予定',
     lobby: 'ロビー',
     pick: '使用キラー',
     pickedBy: (t: string) => `（${t}が選択）`,
     pickedByOnly: 'キラーを選んだチーム',
-    killerFirst: (t: string) => `${t}が先にキラー`,
+    killerFirst: (t: string) => `${t}が第1試合のキラー側を担当します`,
     map: 'マップ',
     penalty: (p: string) => `［ペナルティ${p}］`,
     penaltyShort: (p: string) => `[ペナ${p}]`,
@@ -158,11 +160,11 @@ export function halfResultText(state: TournamentState, matchupId: string, game: 
   const ctx = w.ctx(matchupContext(state, m, lang));
   const paren = (s: string) => (lang === 'ja' ? `（${s}）` : ` (${s})`);
   const full =
-    `${ctx}${w.game(game + 1)} ${w.half(half)}${lang === 'ja' ? w.halfResult : ' ' + w.halfResult}${w.bar}${pickerPart(state, m, m.games[game]!, lang)}` +
+    `${ctx}${w.game(game + 1)}${w.gameHalfSep}${w.half(half)}${lang === 'ja' ? w.halfResult : ' ' + w.halfResult}${w.bar}${pickerPart(state, m, m.games[game]!, lang)}` +
     `${w.killer}${w.sep}${kName}${kv.length ? paren(detail(kv, lang)) : ''}${w.bar}` +
     `${w.survivors}${w.sep}${sName}${sv.length ? paren(detail(sv, lang)) : ''}`;
   const compact =
-    `${ctx}${w.gameShort(game + 1)}${lang === 'ja' ? '' : ' '}${w.halfShort(half)}${w.bar}` +
+    `${ctx}${w.gameShort(game + 1)}${w.gameHalfSep}${w.halfShort(half)}${w.bar}` +
     `${kName}(${w.k}) ${compactValues(kv, lang)}${w.bar}${sName}(${w.s}) ${compactValues(sv, lang)}`;
   return { text: full, compact };
 }
@@ -183,8 +185,11 @@ export function gameResultText(state: TournamentState, matchupId: string, game: 
   const ctx = w.ctx(matchupContext(state, m, lang));
   const outcome =
     g.declaredWinner === 'draw' ? w.draw : g.declaredWinner ? w.winsGame(names[g.declaredWinner]) : null;
-  const series = w.series(sc.a, sc.b);
-  const team = (s: AB) => `${names[s]}${w.sep}${detail(vals[s], lang) || '—'}`;
+  const series = w.series(sc.a, sc.b, names);
+  const team = (s: AB) => {
+    const stats = detail(vals[s], lang) || '—';
+    return lang === 'ja' ? `${names[s]}（${stats}）` : `${names[s]}${w.sep}${stats}`;
+  };
   const full = [`${ctx}${w.gameResult(game + 1)}`, pickerPart(state, m, g, lang) + team('a'), team('b'), outcome ? `${outcome}${lang === 'ja' ? `（${series}）` : ` (${series})`}` : series].join(w.bar);
   const header = compactHeader(vals.a.length >= vals.b.length ? vals.a : vals.b, lang);
   const cteam = (s: AB) => `${names[s]}=${compactValues(vals[s], lang) || '—'}`;
@@ -232,7 +237,7 @@ export function participantCallText(state: TournamentState, matchupId: string, l
   lines.push(`${a} ${w.vs} ${b}`);
   if (opts.game !== undefined && m.games[opts.game]) {
     const g = m.games[opts.game]!;
-    lines.push(opts.half !== undefined ? `${w.game(opts.game + 1)} ${w.half(opts.half)}` : w.game(opts.game + 1));
+    lines.push(opts.half !== undefined ? `${w.game(opts.game + 1)}${w.gameHalfSep}${w.half(opts.half)}` : w.game(opts.game + 1));
     const h = g.halves[opts.half ?? 0];
     if (h.killer && opts.half === undefined) lines.push(w.killerFirst(h.killer === 'a' ? a : b));
     else if (h.killer) {
