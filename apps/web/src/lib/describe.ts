@@ -25,6 +25,8 @@ export function describeEntry(e: LogEntry, state: TournamentState, proj: Project
   switch (e.type) {
     case 'config.set':
       return T('desc.config.set');
+    case 'texts.set':
+      return T('desc.texts.set');
     case 'team.upsert':
       return T('desc.team.upsert', { name: text(e.payload.name, lang) });
     case 'team.remove':

@@ -1,21 +1,24 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import {
+  audienceFormats,
   canConfigure,
   charCount,
   currentGameHalf,
   fitText,
-  gameResultText,
-  halfResultText,
   LANGS,
   matchupContext,
-  matchupResultText,
-  participantCallText,
+  participantFormats,
+  renderTextFormat,
   sortedMatchups,
+  text,
   type GeneratedText,
   type I18nText,
   type Lang,
   type PrivateEventInfo,
   type PrivateMatchupInfo,
+  type TextAudience,
+  type TextFormat,
+  type TextValueOptions,
   type TournamentState,
 } from '@dto/core';
 import { useI18n } from '../i18n';
@@ -23,6 +26,7 @@ import { matchupTitle } from '../lib/format';
 import { useStream } from '../lib/streamContext';
 import { useToast } from '../lib/toast';
 import { CopyButton, Empty, Field } from './common';
+import { TextFormatsEditor } from './TextFormatEditor';
 
 // ---------------- max characters (persisted per browser) ----------------
 
@@ -254,31 +258,60 @@ export function ScopePicker({
   );
 }
 
-// ---------------- stream audience ----------------
+// ---------------- generated texts ----------------
+
+/** One box per format whose level the scope reaches. */
+function FormatBoxes({
+  state,
+  formats,
+  scope,
+  audience,
+  opts,
+  maxChars,
+}: {
+  state: TournamentState;
+  formats: readonly TextFormat[];
+  scope: TextScope;
+  audience: TextAudience;
+  opts: TextValueOptions;
+  maxChars?: number;
+}) {
+  const { t, lang } = useI18n();
+  const id = scope.matchupId!;
+  const shown = formats.filter((f) => f.level === 'matchup' || (scope.game !== null && (f.level === 'game' || scope.half !== null)));
+  if (!formats.length) return <p className="hint">{t('fmt.noneSetUp')}</p>;
+  if (!shown.length) return <p className="hint">{t('fmt.noneForScope')}</p>;
+  return (
+    <>
+      {shown.map((f) => {
+        const gen = renderTextFormat(state, f, { matchupId: id, game: scope.game, half: scope.half }, scope.lang, audience, opts);
+        const lines = gen ? gen.text.split('\n').length : 1;
+        return (
+          <GeneratedBox
+            key={f.id}
+            label={text(f.name, lang)}
+            gen={gen}
+            maxChars={maxChars}
+            rows={Math.min(14, Math.max(3, lines + 1))}
+            emptyHint={f.level === 'half' ? t('texts.noHalf') : undefined}
+          />
+        );
+      })}
+    </>
+  );
+}
 
 /**
- * Half / game / matchup results for the stream audience, generated from `state` — the head state
- * for staff, the caster's DELAYED state on the caster page (so posting them never spoils the stream).
+ * Stream-audience texts generated from `state` — the head state for staff, the caster's DELAYED
+ * state on the caster page (so posting them never spoils the stream).
  */
 export function AudienceTexts({ state, scope, viewTs, maxChars }: { state: TournamentState; scope: TextScope; viewTs?: number; maxChars?: number }) {
   const { t } = useI18n();
   const id = scope.matchupId;
   if (!id || !state.matchups[id]) return <Empty>{t('input.selectMatchup')}</Empty>;
-  const L = scope.lang;
   return (
     <div className="stack">
-      {scope.game !== null && scope.half !== null && (
-        <GeneratedBox
-          label={t('texts.halfResult', { game: scope.game + 1, half: scope.half + 1 })}
-          gen={halfResultText(state, id, scope.game, scope.half, L, viewTs)}
-          maxChars={maxChars}
-          emptyHint={t('texts.noHalf')}
-        />
-      )}
-      {scope.game !== null && (
-        <GeneratedBox label={t('texts.gameResult', { game: scope.game + 1 })} gen={gameResultText(state, id, scope.game, L)} maxChars={maxChars} />
-      )}
-      <GeneratedBox label={t('texts.matchupResult')} gen={matchupResultText(state, id, L)} maxChars={maxChars} />
+      <FormatBoxes state={state} formats={audienceFormats(state)} scope={scope} audience="audience" opts={{ viewTs }} maxChars={maxChars} />
     </div>
   );
 }
@@ -337,12 +370,6 @@ export function ParticipantTexts({ scope, canEdit, maxChars }: { scope: TextScop
       setBusy(false);
     }
   };
-  const call = participantCallText(s.state, id, scope.lang, {
-    ...(scope.game !== null ? { game: scope.game } : {}),
-    ...(scope.game !== null && scope.half !== null ? { half: scope.half } : {}),
-    event: s.privateInfo?.event,
-    matchup: draft,
-  });
   const ro = !canEdit || !available;
   return (
     <div className="stack">
@@ -377,7 +404,14 @@ export function ParticipantTexts({ scope, canEdit, maxChars }: { scope: TextScop
           </div>
         )}
       </fieldset>
-      <GeneratedBox label={t('texts.call')} gen={call} maxChars={maxChars} rows={9} />
+      <FormatBoxes
+        state={s.state}
+        formats={participantFormats(s.privateInfo?.event)}
+        scope={scope}
+        audience="participant"
+        opts={{ viewTs: s.serverNow(), privateEvent: s.privateInfo?.event, privateMatchup: draft }}
+        maxChars={maxChars}
+      />
     </div>
   );
 }
@@ -406,7 +440,9 @@ export function PrivateFooterEditor() {
       const f: I18nText = { primary: draft.primary.trim() };
       if (draft.en?.trim()) f.en = draft.en.trim();
       if (draft.ja?.trim()) f.ja = draft.ja.trim();
-      const body: PrivateEventInfo = f.primary || f.en || f.ja ? { participantFooter: f } : {};
+      // PUT replaces all event notes: keep the participant formats.
+      const { participantFooter: _old, ...rest } = s.privateInfo?.event ?? {};
+      const body: PrivateEventInfo = f.primary || f.en || f.ja ? { ...rest, participantFooter: f } : rest;
       s.setPrivateInfo(await s.api.putPrivateEvent(body));
       setDirty(false);
       toast.push('success', t('private.saved'));
@@ -481,8 +517,43 @@ export function TextsTab() {
           <AudienceTexts state={s.state} scope={scope} viewTs={s.serverNow()} maxChars={maxChars} />
         </section>
       </div>
+      {canEdit && <FormatsSection scope={scope} />}
       <PrivateFooterEditor />
     </div>
+  );
+}
+
+/** Organizer/operator: the exact wording of every text, per audience. Preview uses the scope above. */
+function FormatsSection({ scope }: { scope: TextScope }) {
+  const { t } = useI18n();
+  const [audience, setAudience] = useState<TextAudience>('participant');
+  const label = useId();
+  return (
+    <section className="card stack">
+      <h2>{t('fmt.title')}</h2>
+      <p className="hint">{t('fmt.hint')}</p>
+      <details className="fmt-help">
+        <summary>{t('fmt.syntaxTitle')}</summary>
+        <ul className="small">
+          <li>{t('fmt.syntax.placeholder')}</li>
+          <li>{t('fmt.syntax.optional')}</li>
+          <li>{t('fmt.syntax.flag')}</li>
+          <li>{t('fmt.syntax.literal')}</li>
+          <li>{t('fmt.syntax.scope')}</li>
+        </ul>
+      </details>
+      <div className="row wrap">
+        <span id={label}>{t('fmt.audience')}</span>
+        <div className="seg" role="group" aria-labelledby={label}>
+          {(['participant', 'audience'] as const).map((a) => (
+            <button key={a} type="button" className={audience === a ? 'on' : ''} aria-pressed={audience === a} onClick={() => setAudience(a)}>
+              {t(a === 'participant' ? 'texts.participants' : 'texts.audience')}
+            </button>
+          ))}
+        </div>
+      </div>
+      <TextFormatsEditor key={audience} audience={audience} scope={scope} />
+    </section>
   );
 }
 
