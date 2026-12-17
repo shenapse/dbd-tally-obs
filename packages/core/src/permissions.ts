@@ -9,6 +9,7 @@ export const INPUT_TYPES: ReadonlySet<EventType> = new Set<EventType>([
   'timer.start',
   'timer.stop',
   'game.setMap',
+  'game.setPick',
   'game.declareWinner',
   'matchup.setLive',
 ]);
@@ -42,6 +43,7 @@ export function eventMatchupId(ev: EventInput, lookup?: (seq: number) => LogEntr
     case 'timer.stop':
       return ev.payload.ref.matchupId;
     case 'game.setMap':
+    case 'game.setPick':
     case 'game.declareWinner':
     case 'matchup.declareWinner':
     case 'matchup.setLive':

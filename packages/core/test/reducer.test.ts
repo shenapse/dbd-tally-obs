@@ -32,7 +32,7 @@ describe('initialState / helpers', () => {
 
   it('emptyGame has two independent empty halves', () => {
     const g = emptyGame();
-    expect(g).toEqual({ map: '', declaredWinner: null, halves: [{ killer: null, values: {}, timers: {} }, { killer: null, values: {}, timers: {} }] });
+    expect(g).toEqual({ map: '', killerPick: null, mapPick: null, declaredWinner: null, halves: [{ killer: null, values: {}, timers: {} }, { killer: null, values: {}, timers: {} }] });
     g.halves[0].values.x = 1;
     expect(g.halves[1].values.x).toBeUndefined();
   });

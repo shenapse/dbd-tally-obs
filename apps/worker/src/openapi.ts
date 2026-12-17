@@ -317,7 +317,8 @@ export function openApiDocument(): Json {
             config: {
               type: 'object',
               description:
-                'Event config: `name` (I18nText), `mode` (`1v4`|`1v1`), `customMetrics`, `defaultBestOf`, `theme`, `sandbox` (rehearsal copy).',
+                'Event config: `name` (I18nText), `mode` (`1v4`|`1v1`), `customMetrics`, `killers` ({id, name, mapIds?}[]; no `mapIds` = any map), ' +
+                '`maps` ({id, name}[]), `defaultBestOf`, `theme`, `sandbox` (rehearsal copy).',
             },
             teams: {
               type: 'object',
@@ -339,7 +340,7 @@ export function openApiDocument(): Json {
               additionalProperties: { type: 'object' },
               description:
                 'Matchup id → `{id, stageId, groupId?, context?, round?, order?, scheduledAt?, bestOf, slotA, slotB, overrides, ' +
-                'games: [{map, halves: [{killer: a|b|null, values: {metricId: number}, timers: {metricId: startTs}}, …], declaredWinner}], ' +
+                'games: [{map, killerPick: {id, name}|null, mapPick: {id, name}|null, halves: [{killer: a|b|null, values: {metricId: number}, timers: {metricId: startTs}}, …], declaredWinner}], ' +
                 'declaredWinner, live}`. Slots are `{kind:"team",teamId}` or `{kind:"from",matchupId,take:"winner"|"loser"}`; ' +
                 'a running timer\'s value is `values[id] + (cursorTs-or-now − timers[id])`.',
             },

@@ -41,7 +41,7 @@ Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an e
 ## Texts, PNGs and private notes
 
 - **Generated texts** (EN/JA, by audience rather than platform):
-  - *Participants*: a match call with teams, game/half, killer side, map, start time and lobby details, plus an organizer-defined footer (rules, check-in instructions).
+  - *Participants*: a match call with teams, game/half, killer side, killer and map picks, start time and lobby details, plus an organizer-defined footer (rules, check-in instructions).
   - *Stream audience*: half, game and matchup results, each in a full and a compact form, with a character counter and an optional length limit.
   - Results only ever name winners that staff declared.
   - On the caster page, audience texts come from the caster's delayed state, so posting them never spoils the stream.

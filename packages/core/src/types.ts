@@ -28,6 +28,20 @@ export interface MetricDef {
   builtin?: boolean;
 }
 
+/** A map in the organizer's optional map pool. */
+export interface MapDef {
+  id: string;
+  name: I18nText;
+}
+
+/** A killer (character) in the organizer's optional killer pool. */
+export interface KillerDef {
+  id: string;
+  name: I18nText;
+  /** Maps this killer may be played on. Omitted = any map in the pool. */
+  mapIds?: string[];
+}
+
 export interface Theme {
   primary: string;
   accent: string;
@@ -38,6 +52,10 @@ export interface EventConfig {
   name: I18nText;
   mode: Mode;
   customMetrics: MetricDef[];
+  /** Killer pool; empty = not configured. */
+  killers: KillerDef[];
+  /** Map pool; empty = not configured. */
+  maps: MapDef[];
   defaultBestOf: number;
   theme: Theme;
   sandbox: boolean;
@@ -101,8 +119,18 @@ export interface Half {
 
 export type GameWinner = AB | 'draw' | null;
 
+/** A pool entry picked by staff. The name follows renames, and is kept if the entry later leaves the pool. */
+export interface PoolPick {
+  id: string;
+  name: I18nText;
+}
+
 export interface Game {
+  /** Map name: the primary name of `mapPick`, or free text from logs older than map pools. */
   map: string;
+  /** Killer character both sides play in this game (not to be confused with `Half.killer`, the side). */
+  killerPick: PoolPick | null;
+  mapPick: PoolPick | null;
   halves: [Half, Half];
   declaredWinner: GameWinner;
 }

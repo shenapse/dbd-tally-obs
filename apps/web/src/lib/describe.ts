@@ -2,6 +2,18 @@ import { metricById, text, type Lang, type LogEntry, type Matchup, type Projecto
 import { translate } from '../i18n';
 import { formatMetric, sideName, teamName } from './format';
 
+/** Current name of a killer/map, else the last one it had in the log. */
+function poolName(pool: 'killers' | 'maps', id: string, state: TournamentState, proj: Projector, lang: Lang): string {
+  const cur = state.config[pool].find((x) => x.id === id);
+  if (cur) return text(cur.name, lang);
+  for (let i = proj.entries.length - 1; i >= 0; i--) {
+    const e = proj.entries[i]!;
+    const hit = e.type === 'config.set' ? e.payload[pool]?.find((x) => x.id === id) : undefined;
+    if (hit) return text(hit.name, lang);
+  }
+  return id;
+}
+
 /** Human-readable one-line description of a log entry, in `lang`. Uses the current state for names. */
 export function describeEntry(e: LogEntry, state: TournamentState, proj: Projector, lang: Lang): string {
   const T = (k: Parameters<typeof translate>[1], v?: Record<string, string | number>) => translate(lang, k, v);
@@ -47,6 +59,13 @@ export function describeEntry(e: LogEntry, state: TournamentState, proj: Project
     }
     case 'game.setMap':
       return T('desc.game.setMap', { game: e.payload.game + 1, map: e.payload.map || '—' });
+    case 'game.setPick': {
+      const { game, killerId, mapId } = e.payload;
+      const parts: string[] = [];
+      if (killerId !== undefined) parts.push(`${T('input.killerPick')} = ${killerId ? poolName('killers', killerId, state, proj, lang) : '—'}`);
+      if (mapId !== undefined) parts.push(`${T('input.map')} = ${mapId ? poolName('maps', mapId, state, proj, lang) : '—'}`);
+      return T('desc.game.setPick', { game: game + 1, picks: parts.join(', ') });
+    }
     case 'game.declareWinner':
       return T('desc.game.declareWinner', { game: e.payload.game + 1, team: ab(state.matchups[e.payload.matchupId], e.payload.winner) });
     case 'matchup.setLive':
