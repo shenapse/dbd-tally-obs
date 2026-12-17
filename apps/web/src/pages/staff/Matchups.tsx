@@ -5,8 +5,8 @@ import { cleanI18n, shortMatchupLabel, sideName } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
 import { Empty, Field, I18nTextField } from '../../components/common';
 import { FirstKiller, PickerRuleNotice } from '../../components/FirstKiller';
-import { GamePicks } from '../../components/GamePicks';
-import { OpenInInput, SeriesScore } from '../../components/MatchupBits';
+import { GamePicks, usedPicks } from '../../components/GamePicks';
+import { GamePickList, OpenInInput, SeriesScore } from '../../components/MatchupBits';
 import { StagePicker } from '../../components/StagePicker';
 
 export function Matchups() {
@@ -15,6 +15,9 @@ export function Matchups() {
   const [stageId, setStageId] = useState('');
   const [editing, setEditing] = useState<MatchupConfig | null>(null);
   const list = sortedMatchups(s.state, stageId || undefined);
+  const used = list.flatMap((m) => m.games.map((g) => usedPicks(s.state.config, g)));
+  const showKiller = used.some((u) => u.killer);
+  const showMap = used.some((u) => u.map);
 
   const blank = (): MatchupConfig | null => {
     const st = s.state.stages[stageId] ?? sortedStages(s.state)[0];
@@ -51,6 +54,7 @@ export function Matchups() {
               <th>{t('matchups.slotA')}</th>
               <th />
               <th>{t('matchups.slotB')}</th>
+              {(showKiller || showMap) && <th>{[...(showKiller ? [t('input.killerPick')] : []), ...(showMap ? [t('input.map')] : [])].join(' / ')}</th>}
               <th>{t('common.bestOf')}</th>
               <th>{t('matchups.scheduledAt')}</th>
               <th>{t('common.winner')}</th>
@@ -69,19 +73,26 @@ export function Matchups() {
                   <SeriesScore m={m} />
                 </td>
                 <td className={m.declaredWinner === 'b' ? 'winner' : ''}>{sideName(s.state, m, 'b', lang, t('common.tbd'))}</td>
+                {(showKiller || showMap) && (
+                  <td>
+                    <GamePickList m={m} killer={showKiller} map={showMap} />
+                  </td>
+                )}
                 <td>BO{m.bestOf}</td>
                 <td className="small">{m.scheduledAt ? m.scheduledAt.replace('T', ' ').slice(0, 16) : ''}</td>
                 <td className={m.declaredWinner ? 'winner' : ''}>
                   {m.declaredWinner ? sideName(s.state, m, m.declaredWinner, lang, m.declaredWinner.toUpperCase()) : t('common.none')}
                 </td>
-                <td className="row">
-                  <OpenInInput m={m} />
-                  <button className="btn-sm" onClick={() => setEditing(toConfig(m.id))}>
-                    {t('common.edit')}
-                  </button>
-                  <button className="btn-sm btn-danger" onClick={() => remove(m.id, shortMatchupLabel(s.state, m, lang))}>
-                    {t('common.delete')}
-                  </button>
+                <td>
+                  <div className="row">
+                    <OpenInInput m={m} />
+                    <button className="btn-sm" onClick={() => setEditing(toConfig(m.id))}>
+                      {t('common.edit')}
+                    </button>
+                    <button className="btn-sm btn-danger" onClick={() => remove(m.id, shortMatchupLabel(s.state, m, lang))}>
+                      {t('common.delete')}
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}
