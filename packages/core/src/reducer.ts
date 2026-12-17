@@ -1,4 +1,5 @@
 import { metricById } from './metrics';
+import { penaltyAmount } from './penalties';
 import { firstKillerAfter, killerById, mapById, picksAfter, ruleFirstKiller } from './pools';
 import type { EventInput, LogEntry } from './schema';
 import { hasGameData, otherSide } from './selectors';
@@ -11,6 +12,7 @@ export const DEFAULT_CONFIG: EventConfig = {
   killers: [],
   maps: [],
   pickerPlaysKillerFirst: false,
+  hookPenalty: { enabled: false, unit: 0.5 },
   defaultBestOf: 3,
   theme: { primary: '#e11d48', accent: '#0ea5e9' },
   sandbox: false,
@@ -188,6 +190,15 @@ export function applyEvent(state: TournamentState, ev: EventInput, ts: number): 
           delete h.timers[key];
         }
       }
+      return;
+    }
+    case 'half.setPenalty': {
+      const h = getHalf(state, ev.payload.ref);
+      if (!h) return;
+      const { killer = penaltyAmount(h, 'killer'), survivor = penaltyAmount(h, 'survivor') } = ev.payload;
+      // A penalty taken back leaves nothing behind.
+      if (killer || survivor) h.penalties = { ...(killer && { killer }), ...(survivor && { survivor }) };
+      else delete h.penalties;
       return;
     }
     case 'game.setMap': {

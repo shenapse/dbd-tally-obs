@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PENALTY_MAX } from './penalties';
 
 // Zod schemas for every log event payload. The worker validates appends with
 // these; clients may use them for form validation.
@@ -42,6 +43,11 @@ export const ThemeSchema = z.object({
   logoUrl: url.optional(),
 });
 
+/** Hook stage penalties have at most 2 decimals. */
+const penaltyAmount = z.number().multipleOf(0.01).min(0).max(PENALTY_MAX);
+
+export const HookPenaltySchema = z.object({ enabled: z.boolean(), unit: penaltyAmount.min(0.01) });
+
 export const ConfigPatchSchema = z.object({
   name: I18nTextSchema.optional(),
   mode: z.enum(['1v4', '1v1']).optional(),
@@ -49,6 +55,7 @@ export const ConfigPatchSchema = z.object({
   killers: z.array(KillerDefSchema).max(POOL_MAX).optional(),
   maps: z.array(MapDefSchema).max(POOL_MAX).optional(),
   pickerPlaysKillerFirst: z.boolean().optional(),
+  hookPenalty: HookPenaltySchema.optional(),
   defaultBestOf: z.number().int().min(1).max(9).optional(),
   theme: ThemeSchema.optional(),
   sandbox: z.boolean().optional(),
@@ -130,6 +137,14 @@ export const EventInputSchema = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('timer.start'), payload: z.object({ ref: HalfRefSchema, metric: id }) }),
   z.object({ type: z.literal('timer.stop'), payload: z.object({ ref: HalfRefSchema, metric: id }) }),
+  z.object({
+    // Hook stage penalties for rule violations, by the side that broke a rule in that half, as positive
+    // amounts. Omitted = unchanged, 0 = none.
+    type: z.literal('half.setPenalty'),
+    payload: z
+      .object({ ref: HalfRefSchema, killer: penaltyAmount.optional(), survivor: penaltyAmount.optional() })
+      .refine((p) => p.killer !== undefined || p.survivor !== undefined, 'killer or survivor required'),
+  }),
   z.object({
     // Pick the killer and/or map of a game from the organizer's pools, and which side picked the killer.
     // Omitted = unchanged, null = clear.

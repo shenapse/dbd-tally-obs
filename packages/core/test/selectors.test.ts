@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   compareGame,
   creditedSide,
+  DEFAULT_CONFIG,
   emptyHalf,
   groupStandings,
   groupsOfStage,
@@ -337,7 +338,7 @@ describe('compareGame', () => {
   const set = (half: 0 | 1, metric: string, value: number): EventInput => ({ type: 'metric.set', payload: { ref: ref('m', 0, half), metric, value } });
   const killer = (k: 'a' | 'b' | null): EventInput => ({ type: 'half.setKiller', payload: { ref: ref('m'), killer: k } });
   const base: EventInput[] = [stage('s'), matchup('m', 's', tslot(null), tslot(null))];
-  const compare = (evs: EventInput[]) => compareGame({ mode: '1v4', customMetrics: [] }, state([...base, ...evs]).matchups.m!.games[0]!);
+  const compare = (evs: EventInput[]) => compareGame(DEFAULT_CONFIG, state([...base, ...evs]).matchups.m!.games[0]!);
   const half = (k: 'a' | 'b' | null, values: Record<string, number>, timers: Record<string, number> = {}): Half => ({ ...emptyHalf(), killer: k, values, timers });
   const chaseGame = (a: Half, b: Half) => ({ ...state(base).matchups.m!.games[0]!, halves: [a, b] as [Half, Half] });
 
@@ -365,13 +366,13 @@ describe('compareGame', () => {
 
   it('marks running stopwatches and withholds the difference', () => {
     const g = chaseGame(half('a', { chaseTimeMs: 60_000 }), half('b', {}, { chaseTimeMs: 1_000 }));
-    const [r] = compareGame({ mode: '1v1', customMetrics: [] }, g, 6_000);
+    const [r] = compareGame({ ...DEFAULT_CONFIG, mode: '1v1' }, g, 6_000);
     expect(r).toMatchObject({ a: { value: 5_000, running: true }, b: { value: 60_000, running: false }, diff: null });
   });
 
   it('subtracts times as displayed', () => {
     const diff = (a: number, b: number) =>
-      compareGame({ mode: '1v1', customMetrics: [] }, chaseGame(half('b', { chaseTimeMs: a }), half('a', { chaseTimeMs: b })))[0]!.diff;
+      compareGame({ ...DEFAULT_CONFIG, mode: '1v1' }, chaseGame(half('b', { chaseTimeMs: a }), half('a', { chaseTimeMs: b })))[0]!.diff;
     expect(diff(10_005, 9_999)).toEqual({ side: 'a', amount: 10 });
     expect(diff(10_001, 10_009)).toBeNull();
   });
