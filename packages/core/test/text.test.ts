@@ -76,7 +76,7 @@ describe('audience texts', () => {
 });
 
 describe('participant call', () => {
-  it('includes private lobby info, killer side, rosters and footer', () => {
+  it('lists the map before team roles and omits rosters', () => {
     const s = project([...base, { type: 'game.setMap', payload: { matchupId: 'm', game: 0, map: 'Haddonfield' } }]);
     const t = participantCallText(s, 'm', 'en', {
       game: 0,
@@ -88,11 +88,10 @@ describe('participant call', () => {
       '[Cup | Match call] Semi-final',
       'Alpha vs Bravo',
       'Game 1 half 1',
-      'Killer: Alpha / Survivors: Bravo',
       'Map: Haddonfield',
+      'Killer: Alpha / Survivors: Bravo',
       'Start: 19:30',
       'Lobby: code ABC',
-      'Alpha: p1, p2',
       '',
       'Be on time',
       '',
