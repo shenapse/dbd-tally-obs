@@ -208,21 +208,21 @@ export function currentGameHalf(m: Matchup): { game: number; half: 0 | 1; marked
   return { game, half, marked: false };
 }
 
+/** Metrics or timers of a half. The killer side doesn't count: it is usually planned before the game. */
+const hasHalfData = (h: Half) => Object.keys(h.values).length > 0 || Object.keys(h.timers).length > 0;
+
 /** Matchups that look in progress: some data entered and no declared winner. */
 export function isInProgress(m: Matchup): boolean {
   if (m.declaredWinner) return false;
-  return m.games.some((g) => g.halves.some((h) => h.killer !== null || Object.keys(h.values).length > 0));
+  return m.games.some((g) => g.halves.some(hasHalfData));
 }
 
-/** Anything recorded from play in one game: killer sides, metrics, timers or a declared winner. Picks don't count. */
+/** Anything recorded from play in one game: metrics, timers or a declared winner. Planned picks and killer sides don't count. */
 export function hasGameData(g: Game): boolean {
-  return (
-    g.declaredWinner !== null ||
-    g.halves.some((h) => h.killer !== null || Object.keys(h.values).length > 0 || Object.keys(h.timers).length > 0)
-  );
+  return g.declaredWinner !== null || g.halves.some(hasHalfData);
 }
 
-/** Anything recorded from play: killer sides, metrics, timers, a live marker or declared winners. Planned picks don't count. */
+/** Anything recorded from play: metrics, timers, a live marker or declared winners. Planned picks and killer sides don't count. */
 export function hasMatchData(m: Matchup): boolean {
   return m.declaredWinner !== null || !!m.live || m.games.some(hasGameData);
 }

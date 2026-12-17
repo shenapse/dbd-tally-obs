@@ -56,6 +56,8 @@ export interface EventConfig {
   killers: KillerDef[];
   /** Map pool; empty = not configured. */
   maps: MapDef[];
+  /** Event rule: the team that picks the killer of a game plays killer in its first half. */
+  pickerPlaysKillerFirst: boolean;
   defaultBestOf: number;
   theme: Theme;
   sandbox: boolean;
@@ -110,7 +112,7 @@ export interface MatchupConfig {
 }
 
 export interface Half {
-  /** Which matchup side plays killer in this half. */
+  /** Which matchup side plays killer in this half. Usually planned before the game, so it is not a sign of play. */
   killer: AB | null;
   values: Record<string, number>;
   /** Running stopwatches: metric id → server ts (ms) the timer started. */
@@ -131,6 +133,8 @@ export interface Game {
   /** Killer character both sides play in this game (not to be confused with `Half.killer`, the side). */
   killerPick: PoolPick | null;
   mapPick: PoolPick | null;
+  /** Side whose team picked the killer character; null = not set. */
+  pickedBy: AB | null;
   halves: [Half, Half];
   declaredWinner: GameWinner;
 }

@@ -55,13 +55,15 @@ export function Teams() {
                   </td>
                   <td>{team.short}</td>
                   <td className="small">{(team.players ?? []).map((p) => text(p, lang)).join(', ')}</td>
-                  <td className="row">
-                    <button className="btn-sm" onClick={() => setEditing({ team: structuredClone(team), isNew: false })}>
-                      {t('common.edit')}
-                    </button>
-                    <button className="btn-sm btn-danger" onClick={() => remove(team)}>
-                      {t('common.delete')}
-                    </button>
+                  <td>
+                    <div className="row">
+                      <button className="btn-sm" onClick={() => setEditing({ team: structuredClone(team), isNew: false })}>
+                        {t('common.edit')}
+                      </button>
+                      <button className="btn-sm btn-danger" onClick={() => remove(team)}>
+                        {t('common.delete')}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}

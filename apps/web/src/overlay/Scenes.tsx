@@ -114,7 +114,8 @@ function Scoreboard(props: SceneProps) {
   if (!m) return null;
   const sc = seriesScore(m);
   const { game: gi, half: hi } = currentGameHalf(m);
-  const half = m.games[gi]?.halves[hi];
+  const g = m.games[gi];
+  const half = g?.halves[hi];
   const metrics = metricsFor(state.config);
   const logo = state.config.theme.logoUrl;
 
@@ -151,6 +152,7 @@ function Scoreboard(props: SceneProps) {
         <div className="sb-game">
           {tr(lang, 'ov.game', { n: gi + 1 })} · {tr(lang, 'ov.half', { n: hi + 1 })} · BO{m.bestOf}
         </div>
+        {g?.pickedBy && <div className="sb-pick">{killerPickLabel(state, m, g, lang)}</div>}
         <div className="sb-context">{matchupContext(state, m, lang)}</div>
       </div>
       {teamBlock('b')}
@@ -177,6 +179,14 @@ function resultGameIndex(m: Matchup): number {
   return currentGameHalf(m).game;
 }
 
+/** Killer of a game and the team that picked it, as far as they are set. */
+function killerPickLabel(state: TournamentState, m: Matchup, g: Game, lang: Lang): string {
+  const killer = gameKillerName(g, lang);
+  if (!g.pickedBy) return killer;
+  const team = sideName(state, m, g.pickedBy, lang, tr(lang, 'common.tbd'));
+  return killer ? tr(lang, 'ov.killerPickedBy', { killer, team }) : tr(lang, 'ov.pickedBy', { team });
+}
+
 function GameResult(props: SceneProps) {
   const { state, cs, viewTs } = props;
   const m = onAirMatchup(props);
@@ -192,7 +202,7 @@ function GameResult(props: SceneProps) {
       <PanelLogo state={state} />
       <div className="ov-panel-title">
         {tr(lang, 'ov.game', { n: gi + 1 })}
-        {[gameKillerName(g, lang), gameMapName(g, lang)].filter(Boolean).map((x, i) => (
+        {[killerPickLabel(state, m, g, lang), gameMapName(g, lang)].filter(Boolean).map((x, i) => (
           <span key={i} className="ov-sub"> · {x}</span>
         ))}
       </div>

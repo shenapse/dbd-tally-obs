@@ -1,7 +1,8 @@
 import { metricById } from './metrics';
-import { killerById, mapById, picksAfter } from './pools';
+import { firstKillerAfter, killerById, mapById, picksAfter, ruleFirstKiller } from './pools';
 import type { EventInput, LogEntry } from './schema';
-import type { EventConfig, Game, Half, Matchup, TournamentState } from './types';
+import { hasGameData, otherSide } from './selectors';
+import type { AB, EventConfig, Game, Half, Matchup, TournamentState } from './types';
 
 export const DEFAULT_CONFIG: EventConfig = {
   name: { primary: 'New event' },
@@ -9,6 +10,7 @@ export const DEFAULT_CONFIG: EventConfig = {
   customMetrics: [],
   killers: [],
   maps: [],
+  pickerPlaysKillerFirst: false,
   defaultBestOf: 3,
   theme: { primary: '#e11d48', accent: '#0ea5e9' },
   sandbox: false,
@@ -32,6 +34,7 @@ export const emptyGame = (): Game => ({
   map: '',
   killerPick: null,
   mapPick: null,
+  pickedBy: null,
   halves: [emptyHalf(), emptyHalf()],
   declaredWinner: null,
 });
@@ -74,16 +77,33 @@ function refreshPicks(state: TournamentState): void {
     }
 }
 
+/** Set who plays killer in the first half; the second half is always the other side. */
+function setFirstKiller(g: Game, side: AB | null): void {
+  g.halves[0].killer = side;
+  g.halves[1].killer = side && otherSide(side);
+}
+
+/** When the picker rule is switched on, fill in the sides of games that have none yet. Sides already set are kept. */
+function fillKillerSides(state: TournamentState): void {
+  for (const m of Object.values(state.matchups))
+    for (const g of m.games) {
+      const first = ruleFirstKiller(state.config, g);
+      if (first && !hasGameData(g) && g.halves.every((h) => h.killer === null)) setFirstKiller(g, first);
+    }
+}
+
 /** Apply one event to `state` in place. Lenient: events that no longer fit (e.g. after an undo) are ignored. */
 export function applyEvent(state: TournamentState, ev: EventInput, ts: number): void {
   switch (ev.type) {
     case 'config.set': {
       const p = ev.payload;
+      const hadRule = state.config.pickerPlaysKillerFirst;
       state.config = {
         ...state.config,
         ...Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)),
       } as EventConfig;
       if (p.killers || p.maps) refreshPicks(state);
+      if (!hadRule && state.config.pickerPlaysKillerFirst) fillKillerSides(state);
       return;
     }
     case 'team.upsert':
@@ -179,7 +199,10 @@ export function applyEvent(state: TournamentState, ev: EventInput, ts: number): 
     }
     case 'game.setPick': {
       const g = state.matchups[ev.payload.matchupId]?.games[ev.payload.game];
-      if (g) Object.assign(g, picksAfter(state.config, g, ev.payload));
+      if (!g) return;
+      const first = firstKillerAfter(state.config, g, ev.payload);
+      Object.assign(g, picksAfter(state.config, g, ev.payload));
+      if (first !== g.halves[0].killer) setFirstKiller(g, first);
       return;
     }
     case 'game.declareWinner': {

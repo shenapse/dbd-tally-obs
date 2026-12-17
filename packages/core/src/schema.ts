@@ -48,6 +48,7 @@ export const ConfigPatchSchema = z.object({
   customMetrics: z.array(MetricDefSchema).max(16).optional(),
   killers: z.array(KillerDefSchema).max(POOL_MAX).optional(),
   maps: z.array(MapDefSchema).max(POOL_MAX).optional(),
+  pickerPlaysKillerFirst: z.boolean().optional(),
   defaultBestOf: z.number().int().min(1).max(9).optional(),
   theme: ThemeSchema.optional(),
   sandbox: z.boolean().optional(),
@@ -130,7 +131,8 @@ export const EventInputSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('timer.start'), payload: z.object({ ref: HalfRefSchema, metric: id }) }),
   z.object({ type: z.literal('timer.stop'), payload: z.object({ ref: HalfRefSchema, metric: id }) }),
   z.object({
-    // Pick the killer and/or map of a game from the organizer's pools. Omitted = unchanged, null = clear.
+    // Pick the killer and/or map of a game from the organizer's pools, and which side picked the killer.
+    // Omitted = unchanged, null = clear.
     type: z.literal('game.setPick'),
     payload: z
       .object({
@@ -138,8 +140,9 @@ export const EventInputSchema = z.discriminatedUnion('type', [
         game: z.number().int().min(0).max(8),
         killerId: id.nullable().optional(),
         mapId: id.nullable().optional(),
+        pickedBy: ab.nullable().optional(),
       })
-      .refine((p) => p.killerId !== undefined || p.mapId !== undefined, 'killerId or mapId required'),
+      .refine((p) => p.killerId !== undefined || p.mapId !== undefined || p.pickedBy !== undefined, 'killerId, mapId or pickedBy required'),
   }),
   z.object({
     // Free-text map. Kept for logs older than map pools; the UI only uses game.setPick.

@@ -1,5 +1,5 @@
 import { useContext } from 'react';
-import { isSeriesSettled, seriesScore, winnerTrailsSeries, type AB, type Matchup } from '@dto/core';
+import { gameKillerName, gameMapName, isSeriesSettled, seriesScore, winnerTrailsSeries, type AB, type Matchup } from '@dto/core';
 import { useI18n } from '../i18n';
 import { shortMatchupLabel, sideName } from '../lib/format';
 import { OpenInputContext } from '../lib/openInput';
@@ -54,6 +54,21 @@ export function OpenInInput({ m }: { m: Matchup }) {
     <button type="button" className="btn-sm" onClick={() => open(m.id)} aria-label={`${t('matchups.openInput')}: ${shortMatchupLabel(s.state, m, lang)}`}>
       {t('matchups.openInput')}
     </button>
+  );
+}
+
+/** Killer and/or map of every game in the series, one line per game; "—" where not set. */
+export function GamePickList({ m, killer, map }: { m: Matchup; killer: boolean; map: boolean }) {
+  const { t, lang } = useI18n();
+  return (
+    <ul className="game-picks small">
+      {m.games.map((g, i) => (
+        <li key={i}>
+          <span className="muted">{t('input.game', { n: i + 1 })}</span>{' '}
+          {[...(killer ? [gameKillerName(g, lang)] : []), ...(map ? [gameMapName(g, lang)] : [])].map((name) => name || t('common.none')).join(' · ')}
+        </li>
+      ))}
+    </ul>
   );
 }
 

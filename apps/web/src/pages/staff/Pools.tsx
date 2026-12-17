@@ -12,6 +12,7 @@ import { MapChips, RealmPicker } from '../../components/RealmMaps';
 interface PoolsDraft {
   killers: KillerDef[];
   maps: MapDef[];
+  pickerPlaysKillerFirst: boolean;
 }
 
 /** Add or remove vocabulary entries, keeping what is already in the pool and a stable (vocabulary) order. */
@@ -25,13 +26,13 @@ function withPicked<T extends MapDef>(pool: T[], vocab: readonly VocabEntry[], i
   ];
 }
 
-/** Organizer: optional killer and map pools, and which maps each killer may be played on. All by clicking. */
+/** Organizer: optional killer and map pools, which maps each killer may be played on, and the picker rule. All by clicking. */
 export function Pools() {
   const { t, lang } = useI18n();
   const s = useStream();
   const toast = useToast();
-  const { killers, maps } = s.state.config;
-  const [draft, setDraft, dirty, reset] = useDraft<PoolsDraft>({ killers, maps });
+  const { killers, maps, pickerPlaysKillerFirst } = s.state.config;
+  const [draft, setDraft, dirty, reset] = useDraft<PoolsDraft>({ killers, maps, pickerPlaysKillerFirst });
   /** What is being edited: the map pool, one killer's maps, or nothing. */
   const [editMaps, setEditMaps] = useState(maps.length === 0);
   const [editKiller, setEditKiller] = useState<string | null>(null);
@@ -145,6 +146,19 @@ export function Pools() {
             </ul>
           </>
         )}
+      </section>
+
+      <section className="card stack">
+        <h2>{t('pools.rule')}</h2>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={draft.pickerPlaysKillerFirst}
+            onChange={(e) => setDraft((d) => ({ ...d, pickerPlaysKillerFirst: e.target.checked }))}
+          />
+          {t('pools.pickerFirst')}
+        </label>
+        <p className="hint">{t('pools.pickerFirstHint')}</p>
       </section>
 
       <div className="sticky-actions">

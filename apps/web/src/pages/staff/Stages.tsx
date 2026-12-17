@@ -57,13 +57,15 @@ export function Stages() {
                 <td>{t(`stages.kind.${st.kind}`)}</td>
                 <td>BO{st.bestOf}</td>
                 <td>{Object.values(s.state.matchups).filter((m) => m.stageId === st.id).length}</td>
-                <td className="row">
-                  <button className="btn-sm" onClick={() => setEditing(structuredClone(st))}>
-                    {t('common.edit')}
-                  </button>
-                  <button className="btn-sm btn-danger" onClick={() => remove(st)}>
-                    {t('common.delete')}
-                  </button>
+                <td>
+                  <div className="row">
+                    <button className="btn-sm" onClick={() => setEditing(structuredClone(st))}>
+                      {t('common.edit')}
+                    </button>
+                    <button className="btn-sm btn-danger" onClick={() => remove(st)}>
+                      {t('common.delete')}
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}

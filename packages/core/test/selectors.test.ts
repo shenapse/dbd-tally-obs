@@ -296,7 +296,8 @@ describe('isInProgress', () => {
   it('true with data and no declared winner', () => {
     const base: EventInput[] = [team('t1'), team('t2'), stage('s'), matchup('m', 's', tslot('t1'), tslot('t2'))];
     expect(isInProgress(state(base).matchups.m!)).toBe(false);
-    expect(isInProgress(state([...base, { type: 'half.setKiller', payload: { ref: ref('m'), killer: 'a' } }]).matchups.m!)).toBe(true);
+    // sides are planned before the match
+    expect(isInProgress(state([...base, { type: 'half.setKiller', payload: { ref: ref('m'), killer: 'a' } }]).matchups.m!)).toBe(false);
     expect(isInProgress(state([...base, { type: 'metric.inc', payload: { ref: ref('m', 1, 1), metric: 'gens', delta: 1 } }]).matchups.m!)).toBe(true);
     expect(isInProgress(state([...base, { type: 'metric.inc', payload: { ref: ref('m'), metric: 'gens', delta: 1 } }, win('m', 'a')]).matchups.m!)).toBe(false);
   });
@@ -377,12 +378,12 @@ describe('compareGame', () => {
 });
 
 describe('hasMatchData', () => {
-  it('counts play data, not planned picks', () => {
+  it('counts play data, not planned picks and killer sides', () => {
     const base: EventInput[] = [stage('s'), matchup('m', 's', tslot(null), tslot(null))];
     const has = (...evs: EventInput[]) => hasMatchData(state([...base, ...evs]).matchups.m!);
     expect(has()).toBe(false);
     expect(has({ type: 'game.setMap', payload: { matchupId: 'm', game: 0, map: 'X' } })).toBe(false);
-    expect(has({ type: 'half.setKiller', payload: { ref: ref('m'), killer: 'a' } })).toBe(true);
+    expect(has({ type: 'half.setKiller', payload: { ref: ref('m'), killer: 'a' } })).toBe(false);
     expect(has({ type: 'metric.inc', payload: { ref: ref('m'), metric: 'gens', delta: 1 } })).toBe(true);
     expect(has({ type: 'game.declareWinner', payload: { matchupId: 'm', game: 0, winner: 'draw' } })).toBe(true);
     expect(has({ type: 'matchup.setLive', payload: { matchupId: 'm', live: { game: 0, half: 0 } } })).toBe(true);
@@ -399,7 +400,7 @@ describe('retargetedMatchups', () => {
     matchup('final', 's', fslot('sf'), tslot('t3'), { order: 1 }),
     matchup('next', 's', fslot('final'), tslot('t4'), { order: 2 }),
   ];
-  const played = (id: string): EventInput => ({ type: 'half.setKiller', payload: { ref: ref(id), killer: 'a' } });
+  const played = (id: string): EventInput => ({ type: 'metric.inc', payload: { ref: ref(id), metric: 'gens', delta: 1 } });
   const ids = (before: EventInput[], change: EventInput) =>
     retargetedMatchups(state([...base, ...before]), state([...base, ...before, change])).map((m) => m.id);
 

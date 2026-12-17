@@ -186,7 +186,8 @@ fieldset.i18n-field legend { font-size: 0.8rem; color: var(--muted); font-weight
 .table th { font-size: 0.78rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
 .table tr.revoked td { opacity: 0.5; }
 td.winner { color: var(--win); font-weight: 700; }
-.series { font-weight: 700; padding: 0 0.3rem; }
+.series { font-weight: 700; padding: 0 0.3rem; white-space: nowrap; }
+.game-picks { list-style: none; margin: 0; padding: 0; white-space: nowrap; }
 
 /* ---------- bracket ---------- */
 .bracket { display: flex; gap: 1.25rem; overflow-x: auto; padding-bottom: 0.5rem; }
@@ -308,6 +309,7 @@ html.overlay-mode .toasts { display: none; }
 .lead { font-size: 1.2rem; color: #cbd5e1; margin: 0; }
 
 @media (max-width: 960px) {
+  .game-picks { white-space: normal; }
   .console, .caster { grid-template-columns: 1fr; }
   .console-list, .caster-preview { position: static; max-height: none; }
   .halves { grid-template-columns: 1fr; }
