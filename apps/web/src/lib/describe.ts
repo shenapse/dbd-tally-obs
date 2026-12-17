@@ -57,6 +57,14 @@ export function describeEntry(e: LogEntry, state: TournamentState, proj: Project
       if (e.type === 'metric.set') return T('desc.metric.set', { ...base, value: formatMetric(def, e.payload.value) });
       return T(e.type === 'timer.start' ? 'desc.timer.start' : 'desc.timer.stop', base);
     }
+    case 'half.setPenalty': {
+      const { ref } = e.payload;
+      const penalties = (['killer', 'survivor'] as const)
+        .filter((x) => e.payload[x] !== undefined)
+        .map((x) => `${T(`side.${x}`)} = ${e.payload[x]}`)
+        .join(', ');
+      return T('desc.half.setPenalty', { game: ref.game + 1, half: ref.half + 1, penalties });
+    }
     case 'game.setMap':
       return T('desc.game.setMap', { game: e.payload.game + 1, map: e.payload.map || '—' });
     case 'game.setPick': {

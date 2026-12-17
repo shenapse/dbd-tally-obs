@@ -1,12 +1,16 @@
 import { useState, type FormEvent } from 'react';
 import {
+  adjustedValue,
   creditedSide,
   formatMs,
+  formatPenalty,
+  hookPenalty,
   isTimerRunning,
   metricsFor,
   metricValue,
   otherSide,
   parseMs,
+  penaltiesOn,
   ruleFirstKiller,
   text,
   type AB,
@@ -16,11 +20,12 @@ import {
   type MetricDef,
 } from '@dto/core';
 import { useI18n } from '../../i18n';
-import { sideColor, sideName } from '../../lib/format';
+import { formatMetric, sideColor, sideName } from '../../lib/format';
 import { useNow, useStream } from '../../lib/streamContext';
 import { useToast } from '../../lib/toast';
 import { useConfirmFirstKiller } from '../../lib/useConfirmFirstKiller';
 import { setLiveEvent, withLive } from './live';
+import { PenaltyEditor } from './PenaltyEditor';
 
 interface Props {
   m: Matchup;
@@ -109,6 +114,8 @@ export function HalfPanel({ m, game, half, canEdit, active, onFocus }: Props) {
           })}
         </div>
       )}
+      {/* Remounted when the sides change: an unsaved penalty must not end up on the other team. */}
+      {h.killer && penaltiesOn(s.state.config) && <PenaltyEditor key={h.killer} m={m} half={h} halfRef={ref} canEdit={canEdit} />}
     </section>
   );
 }
@@ -124,8 +131,10 @@ interface PadProps {
 }
 
 function CountPad({ def, half, halfRef, canEdit, label, team }: PadProps) {
+  const { t } = useI18n();
   const s = useStream();
   const v = half.values[def.id] ?? 0;
+  const penalty = hookPenalty(s.state.config, half, def);
   const inc = (delta: number) => {
     const ev = { type: 'metric.inc', payload: { ref: halfRef, metric: def.id, delta } } as const;
     return s.append(delta > 0 ? withLive(s.state, halfRef, [ev]) : [ev]);
@@ -147,6 +156,9 @@ function CountPad({ def, half, halfRef, canEdit, label, team }: PadProps) {
           +
         </button>
       </div>
+      {penalty && (
+        <div className="pad-note">{t('input.adjusted', { v: formatMetric(def, adjustedValue(s.state.config, half, def)), p: formatPenalty(penalty) })}</div>
+      )}
       <SetField
         label={`${label} (${team})`}
         canEdit={canEdit}
