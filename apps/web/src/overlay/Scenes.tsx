@@ -1,22 +1,26 @@
 import type { CSSProperties } from 'react';
 import {
+  adjustedValue,
   creditedSide,
   currentGameHalf,
   defaultLayout,
+  formatPenalty,
   gameKillerName,
   gameMapName,
   groupsOfStage,
   groupStandings,
+  HOOK_METRIC_ID,
+  hookPenalty,
   isTimerRunning,
   matchupContext,
   metricsFor,
-  metricValue,
   seriesScore,
   sortedMatchups,
   text,
   type AB,
   type CasterState,
   type Game,
+  type HookPenalty,
   type Lang,
   type Matchup,
   type MetricDef,
@@ -131,7 +135,7 @@ function Scoreboard(props: SceneProps) {
         <div className="sb-metrics">
           {half &&
             defs.map((d) => (
-              <MetricChip key={d.id} def={d} value={metricValue(half, d, viewTs)} running={isTimerRunning(half, d.id)} lang={lang} />
+              <MetricChip key={d.id} def={d} value={adjustedValue(state.config, half, d, viewTs)} penalty={hookPenalty(state.config, half, d)} running={isTimerRunning(half, d.id)} lang={lang} />
             ))}
         </div>
       </div>
@@ -160,10 +164,18 @@ function Scoreboard(props: SceneProps) {
   );
 }
 
-function MetricChip({ def, value, running, lang }: { def: MetricDef; value: number; running: boolean; lang: Lang }) {
+/** Explains an adjusted hook stage number, e.g. "−0.5 penalty". */
+function PenaltyNote({ penalty, lang }: { penalty: HookPenalty | null | undefined; lang: Lang }) {
+  return penalty ? <span className="ov-penalty">{tr(lang, 'ov.penalty', { v: formatPenalty(penalty) })}</span> : null;
+}
+
+function MetricChip({ def, value, penalty, running, lang }: { def: MetricDef; value: number; penalty: HookPenalty | null; running: boolean; lang: Lang }) {
   return (
-    <div className={`sb-metric ${running ? 'running' : ''}`}>
-      <span className="sb-metric-label">{text(def.label, lang)}</span>
+    <div className={`sb-metric ${running ? 'running' : ''} ${penalty ? 'penalized' : ''}`}>
+      <span className="sb-metric-label">
+        {text(def.label, lang)}
+        <PenaltyNote penalty={penalty} lang={lang} />
+      </span>
       <span className="sb-metric-value">
         {formatMetric(def, value)}
         {def.kind === 'count' && <span className="sb-metric-max">/{def.max}</span>}
@@ -232,7 +244,12 @@ function GameResult(props: SceneProps) {
                 <td className="muted">{role ? tr(lang, role === 'killer' ? 'ov.killer' : 'ov.survivor') : ''}</td>
                 {metrics.map((d) => (
                   <td key={d.id} className="num">
-                    {creditedSide(h, d) === side ? formatMetric(d, metricValue(h, d, viewTs)) : ''}
+                    {creditedSide(h, d) === side && (
+                      <>
+                        {formatMetric(d, adjustedValue(state.config, h, d, viewTs))}
+                        <PenaltyNote penalty={hookPenalty(state.config, h, d)} lang={lang} />
+                      </>
+                    )}
                   </td>
                 ))}
               </tr>
@@ -340,6 +357,7 @@ function GroupTable({ state, cs }: SceneProps) {
                     {metrics.map((d) => (
                       <td key={d.id} className="num">
                         {formatMetric(d, r.totals[d.id] ?? 0)}
+                        {d.id === HOOK_METRIC_ID && <PenaltyNote penalty={r.hookPenalty} lang={lang} />}
                       </td>
                     ))}
                   </tr>

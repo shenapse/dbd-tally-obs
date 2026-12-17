@@ -331,6 +331,7 @@ export const en = {
   'ov.winner': 'Winner',
   'ov.draw': 'Draw',
   'ov.final': 'Final',
+  'ov.penalty': '{v} penalty',
   'ov.noMatchup': 'No matchup selected',
 
   'err.network': 'Network error',

@@ -40,6 +40,12 @@ html.overlay-mode, html.overlay-mode body, html.overlay-mode #root { background:
 .sb-metric-value { font-size: 34px; font-weight: 800; }
 .sb-metric-max { font-size: 18px; opacity: 0.55; margin-left: 2px; }
 .sb-metric.running .sb-metric-value { color: #fca5a5; }
+.ov-penalty { font-size: 18px; font-weight: 700; color: #fcd34d; white-space: nowrap; }
+/* Under the label, so that a penalty neither widens the chip into a second row nor makes it taller. */
+.sb-metric.penalized { align-items: center; padding-block: 0; }
+.sb-metric.penalized .sb-metric-label { opacity: 1; line-height: 1.2; }
+.sb-metric .ov-penalty { display: block; font-size: 16px; }
+.ov-table td .ov-penalty { display: block; line-height: 1.2; }
 .sb-center { background: var(--ov-primary); color: var(--ov-on-primary); display: flex; flex-direction: column; align-items: center; padding: 10px 0 14px; min-height: 170px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); border-radius: 0 0 14px 14px; }
 .sb-bottom .sb-center { border-radius: 14px 14px 0 0; }
 .sb-logo { max-height: 44px; max-width: 200px; object-fit: contain; margin-bottom: 4px; }

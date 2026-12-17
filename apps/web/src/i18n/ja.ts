@@ -331,6 +331,7 @@ export const ja: Record<MessageKey, string> = {
   'ov.winner': '勝者',
   'ov.draw': '引き分け',
   'ov.final': '最終結果',
+  'ov.penalty': 'ペナルティ {v}',
   'ov.noMatchup': '対戦が選択されていません',
 
   'err.network': '通信エラー',

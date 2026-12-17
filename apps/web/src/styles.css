@@ -224,6 +224,7 @@ td.winner { color: var(--win); font-weight: 700; }
 .compare-value.running { color: #fca5a5; }
 .compare-note { grid-column: 3; justify-self: start; white-space: nowrap; }
 .compare-diff { color: var(--muted); font-weight: 600; }
+.penalty-note { font-size: 0.8rem; font-weight: 600; color: #fcd34d; }
 .compare-hint { margin: 0; text-align: center; }
 .compare-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4rem 0.6rem; }
 .compare-actions button { overflow-wrap: anywhere; }

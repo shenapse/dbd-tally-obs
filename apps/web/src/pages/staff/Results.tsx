@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { groupsOfStage, groupStandings, metricsFor, resolveSlot, text, type StageResult } from '@dto/core';
+import { formatPenalty, groupsOfStage, groupStandings, HOOK_METRIC_ID, metricsFor, resolveSlot, text, type StageResult } from '@dto/core';
 import { useI18n } from '../../i18n';
 import { formatMetric, teamName } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
@@ -87,6 +87,7 @@ function StandingsTable({ groupId }: { groupId: string }) {
             {metrics.map((m) => (
               <td key={m.id} className="mono">
                 {formatMetric(m, r.totals[m.id] ?? 0)}
+                {m.id === HOOK_METRIC_ID && r.hookPenalty && <div className="penalty-note">{t('ov.penalty', { v: formatPenalty(r.hookPenalty) })}</div>}
               </td>
             ))}
             <td>{r.advances ? '✓' : ''}</td>
