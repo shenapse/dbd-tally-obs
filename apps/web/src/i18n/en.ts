@@ -319,6 +319,8 @@ export const en = {
 
   'ov.game': 'Game {n}',
   'ov.killer': 'Killer',
+  'ov.pickedBy': 'Killer picked by {team}',
+  'ov.killerPickedBy': '{killer} (picked by {team})',
   'ov.survivor': 'Survivor',
   'ov.half': 'Half {n}',
   'ov.winner': 'Winner',

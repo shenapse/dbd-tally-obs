@@ -319,6 +319,8 @@ export const ja: Record<MessageKey, string> = {
 
   'ov.game': '第{n}試合',
   'ov.killer': 'キラー',
+  'ov.pickedBy': 'キラー選択：{team}',
+  'ov.killerPickedBy': '{killer}（{team}が選択）',
   'ov.survivor': 'サバイバー',
   'ov.half': '{n}本目',
   'ov.winner': '勝者',
