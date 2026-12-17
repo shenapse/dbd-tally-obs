@@ -38,10 +38,19 @@ describe('killer and map pools', () => {
     const { state } = (await org.get('/snapshot')).body;
     expect(state.matchups[M].games[0]).toMatchObject({ map: 'Map A', killerPick: { id: 'k' }, mapPick: { id: 'a' } });
 
+    // Picker rule: organizer only. It sets the killer sides together with the picking team, in one entry.
+    const rule: EventInput = { type: 'config.set', payload: { pickerPlaysKillerFirst: true } };
+    expect((await op.append(rule)).status).toBe(403);
+    expect((await org.append(rule)).status).toBe(200);
+    expect((await inp.append({ type: 'game.setPick', payload: { matchupId: M, game: 0, pickedBy: 'b' } })).status).toBe(200);
+    const ruled = (await org.get('/snapshot')).body.state.matchups[M].games[0];
+    expect([ruled.pickedBy, ruled.halves[0].killer, ruled.halves[1].killer]).toEqual(['b', 'b', 'a']);
+
     const copy = await org.post('/rehearsal', {});
     expect(copy.status).toBe(201);
     const cs = (await client(copy.body.eventId, copy.body.organizer.token).get('/snapshot')).body.state;
     expect(cs.config.killers).toEqual(state.config.killers);
+    expect(cs.config.pickerPlaysKillerFirst).toBe(true);
     expect(cs.matchups[M].games[0].killerPick).toBeNull();
   });
 });

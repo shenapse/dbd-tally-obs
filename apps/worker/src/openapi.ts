@@ -318,7 +318,8 @@ export function openApiDocument(): Json {
               type: 'object',
               description:
                 'Event config: `name` (I18nText), `mode` (`1v4`|`1v1`), `customMetrics`, `killers` ({id, name, mapIds?}[]; no `mapIds` = any map), ' +
-                '`maps` ({id, name}[]), `defaultBestOf`, `theme`, `sandbox` (rehearsal copy).',
+                '`maps` ({id, name}[]), `pickerPlaysKillerFirst` (rule: the team that picks the killer plays it in the first half), ' +
+                '`defaultBestOf`, `theme`, `sandbox` (rehearsal copy).',
             },
             teams: {
               type: 'object',
@@ -340,9 +341,10 @@ export function openApiDocument(): Json {
               additionalProperties: { type: 'object' },
               description:
                 'Matchup id → `{id, stageId, groupId?, context?, round?, order?, scheduledAt?, bestOf, slotA, slotB, overrides, ' +
-                'games: [{map, killerPick: {id, name}|null, mapPick: {id, name}|null, halves: [{killer: a|b|null, values: {metricId: number}, timers: {metricId: startTs}}, …], declaredWinner}], ' +
+                'games: [{map, killerPick: {id, name}|null, mapPick: {id, name}|null, pickedBy: a|b|null, halves: [{killer: a|b|null, values: {metricId: number}, timers: {metricId: startTs}}, …], declaredWinner}], ' +
                 'declaredWinner, live}`. Slots are `{kind:"team",teamId}` or `{kind:"from",matchupId,take:"winner"|"loser"}`; ' +
-                'a running timer\'s value is `values[id] + (cursorTs-or-now − timers[id])`.',
+                '`pickedBy` is the side that picked the killer character, `halves[].killer` the side playing killer (often set before the game). ' +
+                'A running timer\'s value is `values[id] + (cursorTs-or-now − timers[id])`.',
             },
             results: {
               type: 'object',

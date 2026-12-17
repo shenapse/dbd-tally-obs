@@ -8,8 +8,8 @@ import { Field, I18nTextField } from '../../components/common';
 import { PrivateFooterEditor } from '../../components/Texts';
 import { ExportPanel, RehearsalPanel } from './EventTools';
 
-/** Killers and maps have their own tab (Pools). */
-type Draft = Omit<EventConfig, 'sandbox' | 'killers' | 'maps'>;
+/** Killers, maps and the picker rule have their own tab (Pools). */
+type Draft = Omit<EventConfig, 'sandbox' | 'killers' | 'maps' | 'pickerPlaysKillerFirst'>;
 
 function toDraft(c: EventConfig): Draft {
   return structuredClone({ name: c.name, mode: c.mode, customMetrics: c.customMetrics, defaultBestOf: c.defaultBestOf, theme: c.theme });
