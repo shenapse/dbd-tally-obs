@@ -21,6 +21,7 @@ export const DEFAULT_CONFIG: EventConfig = {
 export function initialState(): TournamentState {
   return {
     config: structuredClone(DEFAULT_CONFIG),
+    audienceFormats: null,
     teams: {},
     stages: {},
     groups: {},
@@ -241,6 +242,9 @@ export function applyEvent(state: TournamentState, ev: EventInput, ts: number): 
       };
       return;
     }
+    case 'texts.set':
+      state.audienceFormats = ev.payload.formats ? structuredClone(ev.payload.formats) : null;
+      return;
     case 'revoke':
       return;
   }

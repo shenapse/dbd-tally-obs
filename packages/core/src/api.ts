@@ -40,7 +40,7 @@
 
 import { z } from 'zod';
 import type { CasterState } from './delay';
-import { EventInputSchema, I18nTextSchema, IdSchema, type EventInput, type LogEntry } from './schema';
+import { EventInputSchema, I18nTextSchema, IdSchema, TextFormatListSchema, type EventInput, type LogEntry } from './schema';
 import type { I18nText, Mode, Role, TournamentState } from './types';
 
 export interface ApiError {
@@ -320,6 +320,8 @@ export const PrivateEventInfoSchema = z.object({
   participantFooter: z
     .object({ primary: z.string().max(2000), en: z.string().max(2000).optional(), ja: z.string().max(2000).optional() })
     .optional(),
+  /** Participant text formats; absent = the built-in defaults. Private: may hold literal staff-only text. */
+  participantFormats: TextFormatListSchema.optional(),
 });
 export type PrivateEventInfo = z.infer<typeof PrivateEventInfoSchema>;
 

@@ -18,6 +18,7 @@ export const INPUT_TYPES: ReadonlySet<EventType> = new Set<EventType>([
 
 export const CONFIG_TYPES: ReadonlySet<EventType> = new Set<EventType>([
   'config.set',
+  'texts.set',
   'team.upsert',
   'team.remove',
   'stage.upsert',

@@ -21,6 +21,7 @@ import { LogBuilder, matchup, ref, stage, team, tslot } from './helpers';
 /** One sample event per type, all targeting matchup m1 where applicable. */
 const SAMPLES: Record<Exclude<EventType, 'revoke'>, EventInput> = {
   'config.set': { type: 'config.set', payload: { name: { primary: 'x' } } },
+  'texts.set': { type: 'texts.set', payload: { formats: null } },
   'team.upsert': team('t1'),
   'team.remove': { type: 'team.remove', payload: { id: 't1' } },
   'stage.upsert': stage('s1'),

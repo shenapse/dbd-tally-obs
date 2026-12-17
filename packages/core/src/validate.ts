@@ -118,6 +118,8 @@ export function validateAgainstState(proj: Projector, ev: EventInput): string | 
       if ([...(p.ranks ?? []), ...(p.advancers ?? [])].some((t) => !s.teams[t])) return 'unknown_team';
       return null;
     }
+    case 'texts.set':
+      return null;
     case 'revoke': {
       const t = proj.bySeq(ev.payload.seq);
       if (!t) return 'unknown_entry';

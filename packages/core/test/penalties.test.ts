@@ -6,9 +6,7 @@ import {
   configSeedEvents,
   currentGameHalf,
   formatPenalty,
-  gameResultText,
   groupStandings,
-  halfResultText,
   hasGameData,
   isPenaltyAmount,
   reduce,
@@ -17,7 +15,7 @@ import {
   type EventInput,
   type Side,
 } from '../src';
-import { LogBuilder, basicSetup, matchup, ref, tslot } from './helpers';
+import { LogBuilder, basicSetup, matchup, ref, tslot, halfResultText, gameResultText } from './helpers';
 
 const on = (unit = 0.5, enabled = true): EventInput => ({ type: 'config.set', payload: { hookPenalty: { enabled, unit } } });
 const set = (side: Side, value: number, half: 0 | 1 = 0, game = 0): EventInput => ({ type: 'half.setPenalty', payload: { ref: ref('m1', game, half), [side]: value } });

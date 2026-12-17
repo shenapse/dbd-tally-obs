@@ -61,6 +61,34 @@ export const ConfigPatchSchema = z.object({
   sandbox: z.boolean().optional(),
 });
 
+export const TEXT_FORMATS_MAX = 20;
+export const TEMPLATE_MAX = 2000;
+const sep = z.string().max(40);
+export const TextFormatLangSchema = z.object({
+  full: z.string().max(TEMPLATE_MAX),
+  short: z.string().max(TEMPLATE_MAX).optional(),
+  statItem: z.string().max(200),
+  statSep: sep,
+  shortStatItem: z.string().max(200).optional(),
+  shortStatSep: sep.optional(),
+  playerSep: sep,
+  gameItem: z.string().max(400),
+  gameSep: sep,
+});
+export const TextFormatSchema = z
+  .object({
+    id,
+    name: I18nTextSchema,
+    level: z.enum(['half', 'game', 'matchup']),
+    en: TextFormatLangSchema.optional(),
+    ja: TextFormatLangSchema.optional(),
+  })
+  .refine((f) => f.en || f.ja, 'a text format needs at least one language');
+export const TextFormatListSchema = z
+  .array(TextFormatSchema)
+  .max(TEXT_FORMATS_MAX)
+  .refine((l) => new Set(l.map((f) => f.id)).size === l.length, 'duplicate text format id');
+
 export const TeamSchema = z.object({
   id,
   name: I18nTextSchema,
@@ -189,6 +217,8 @@ export const EventInputSchema = z.discriminatedUnion('type', [
       advancers: z.array(id).max(64).optional(),
     }),
   }),
+  /** Stream-audience text formats; null = back to the built-in defaults. */
+  z.object({ type: z.literal('texts.set'), payload: z.object({ formats: TextFormatListSchema.nullable() }) }),
   z.object({ type: z.literal('revoke'), payload: z.object({ seq: z.number().int().min(1) }) }),
 ]);
 

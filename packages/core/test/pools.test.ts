@@ -7,7 +7,6 @@ import {
   gameMapName,
   killerPickChange,
   mapsForKiller,
-  participantCallText,
   picksAfter,
   reduce,
   resolvePickChange,
@@ -15,7 +14,7 @@ import {
   type EventInput,
   type GamePickChange,
 } from '../src';
-import { LogBuilder, basicSetup } from './helpers';
+import { LogBuilder, basicSetup, participantCallText } from './helpers';
 
 const maps = [
   { id: 'lery', name: { primary: "Léry's", ja: 'レリー記念研究所' } },
