@@ -3,13 +3,13 @@
 Tournament tally & stream-overlay tool for Dead by Daylight events (1v4 and 1v1), in English and Japanese.
 
 - **Any format:** groups (with a round-robin helper), single or double elimination, and combinations of them.
-- **Killer and map pools (optional):** the organizer ticks the killers and maps in play, and clicks which maps each killer may be played on. Staff pick both per game from dropdowns. In the input console, picks that are already set are locked behind **Change**, which saves killer and map together as one undoable step.
+- **Killer and map pools (optional):** the organizer ticks the killers and maps in play, and clicks which maps each killer may be played on. Staff pick both per set from dropdowns. In the input console, picks that are already set are locked behind **Change**, which saves killer and map together as one undoable step.
 - **Hook stage penalties (optional, 1v4):** the organizer turns them on and sets the unit (0.5 by default). Input staff set a penalty per side in each half, behind a **Change** button so it is never hit while counting.
 - **Roles via secret links:** organizer, operator, inputter, caster, and read-only API keys.
-- **Match results in the input console:** whoever runs a matchup claims it, then enters stats, compares both teams side by side per game, and declares the game and matchup winners there. Matchups and Bracket cover who plays whom and show results read-only, with a link to the console. Group ranks and advancers are declared in Stage results.
+- **Match results in the input console:** whoever runs a matchup claims it, then enters stats, compares both teams side by side per set, and declares the set and matchup winners there. Matchups and Bracket cover who plays whom and show results read-only, with a link to the console. Group ranks and advancers are declared in Stage results.
 - **Append-only event log:** live +/- counters, chase stopwatches and undo/redo. Every change is kept in the history.
 - **Delay-safe overlays:** each caster link has a stream delay. The server never sends an overlay (or the caster's control page) anything newer than *now − delay*. Casters can hold and step through updates; "show all" needs an explicit confirm.
-- **No built-in judging:** the tool knows the metrics but never decides a winner. Staff declare game and matchup winners, group ranks and advancers. The tool only tallies what was declared.
+- **No built-in judging:** the tool knows the metrics but never decides a winner. Staff declare set and matchup winners, group ranks and advancers. The tool only tallies what was declared.
 
 ## Layout
 
@@ -44,15 +44,15 @@ Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an e
 ## Texts, PNGs and private notes
 
 - **Generated texts** (EN/JA, by audience rather than platform):
-  - *Participants*: by default a match call with teams, game/half, which team plays killer first, killer and map picks, start time and lobby details, plus an organizer-defined footer (rules, check-in instructions).
-  - *Stream audience*: by default half, game and matchup results (with the team that picked the killer, if set), with a character counter and an optional length limit.
+  - *Participants*: by default a match call with teams, set/half, which team plays killer first, killer and map picks, start time and lobby details, plus an organizer-defined footer (rules, check-in instructions).
+  - *Stream audience*: by default half, set and matchup results (with the team that picked the killer, if set), with a character counter and an optional length limit.
   - Results only ever name winners that staff declared.
   - On the caster page, audience texts come from the caster's delayed state, so posting them never spoils the stream.
-- **Text formats** (organizer/operator → Texts → Text formats): every text's exact wording is a template, so staff can copy it without fixing anything by hand. Each audience has a list of named texts (add, reorder, delete, reset to the built-in ones); each text needs a matchup, a game or a half, has an EN and a JA template (a missing one falls back to the other) and an optional short template used over the length limit. The editor inserts placeholders at the cursor, flags unknown ones and previews the result for the picked matchup.
-  - `{teamA}` is replaced by its value; everything else (words, separators, line breaks) is copied as written. Numbers are plain (`{game}` = 2), so `Game {game}` and `第{game}試合` are both up to you.
+- **Text formats** (organizer/operator → Texts → Text formats): every text's exact wording is a template, so staff can copy it without fixing anything by hand. Each audience has a list of named texts (add, reorder, delete, reset to the built-in ones); each text needs a matchup, a set or a half, has an EN and a JA template (a missing one falls back to the other) and an optional short template used over the length limit. The editor inserts placeholders at the cursor, flags unknown ones and previews the result for the picked matchup.
+  - `{teamA}` is replaced by its value; everything else (words, separators, line breaks) is copied as written. Numbers are plain (`{game}` = 2), so `Set {game}` and `第{game}セット` are both up to you.
   - `[[ … ]]` is an optional part, left out whole if any placeholder directly inside it is empty (e.g. `[[Map: {map}\n]]`); parts nest. `{if…}` flags print nothing and only keep or drop their part (`[[{ifDraw}Draw]][[{gameWinner} wins]]`). `{{` and `}}` are literal braces.
   - Lists have per-text settings: how one stat is written (`{label}: {value}[[ [{penalty} penalty]]]`) and the separator between stats (also for the short template), one line of `{games}` and the separator between lines, and the separator between players in `{rosterA}`/`{rosterB}`.
-  - Placeholders: matchup `event context teamA teamB shortA shortB scoreA scoreB bestOf matchupWinner rosterA rosterB games` and flags `ifNoMatchupWinner ifNoGame ifNoHalf`; game `game killer map pickedBy killerFirst killerSecond gameWinner statsA statsB A.<metric> B.<metric>` and flags `ifDraw ifNoWinner ifNoKiller`; half `half killerTeam survivorTeam killerStats survivorStats K.<metric> S.<metric>`; participants only `startTime lobby note footer`.
+  - Placeholders: matchup `event context teamA teamB shortA shortB scoreA scoreB bestOf matchupWinner rosterA rosterB games` and flags `ifNoMatchupWinner ifNoGame ifNoHalf`; set `game killer map pickedBy killerFirst killerSecond gameWinner statsA statsB A.<metric> B.<metric>` and flags `ifDraw ifNoWinner ifNoKiller`; half `half killerTeam survivorTeam killerStats survivorStats K.<metric> S.<metric>`; participants only `startTime lobby note footer`.
   - Audience formats are part of the event log (`texts.set`), so casters get them (after their delay). Participant formats are private notes (`participantFormats`), as they may hold staff-only text.
 - **Private notes**: start times, lobby details, the participant footer and participant text formats are stored outside the event log. They are visible to staff only and never sent to caster or API links, overlays or the public API.
 - **PNG export**: casters can save the current scene as a 1920×1080 PNG, with a transparent or solid background.
@@ -70,11 +70,11 @@ Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an e
 | Term | Meaning |
 |---|---|
 | Stage | A phase of the event: groups, single_elim, double_elim or custom |
-| Matchup | Two slots, best-of-N **games**. The context label ("Group A", "Semi-final") says where it belongs |
-| Game | Two **halves**; the sides swap killer between them |
+| Matchup | Two slots, best-of-N **sets**. The context label ("Group A", "Semi-final") says where it belongs |
+| Set (セット) | Each set contains two halves (第1試合 and 第2試合). Teams swap sides between them. The API stores sets in `games` and their two halves in `halves`. |
 | Killer / map pool | Optional lists in organizer → Killers & maps. A killer allows any map, or only the maps ticked for it. Maps are boxed by realm, outlined in its theme color (`REALM_COLORS` in `packages/core/src/vocab.ts`). Names (EN/JA) and realms come from [dbd-assets](https://github.com/shenapse/dbd-assets). The server rejects picks outside the pools or their allowed combinations |
-| Killer side | Which team plays killer in the first half, set per game under Matchups and changeable in the input console. With the rule in organizer → Killers & maps on, it follows the team set as picking the killer, and changing the order asks for confirmation |
-| Half | Metrics credited to the killer or survivor side. 1v4: gens / hook stages / fresh hooks. 1v1: chase time. Organizers can add custom metrics |
+| Killer side | Which team plays killer in the first half, selected for each set under Matchups and changeable in the input console. With the rule in organizer → Killers & maps on, it follows the team set as picking the killer, and changing the order asks for confirmation |
+| Half (試合) | Metrics credited to the killer or survivor side. 1v4: gens / hook stages / fresh hooks. 1v1: chase time. Organizers can add custom metrics |
 | Hook stage penalty | For rule violations, set per half. On the killer side it takes hook stages away, on the survivor side it adds them; both count for the team playing killer, and may go below 0 or above 12. Tables, overlays and result texts show the adjusted number with a note. The tapped count is stored unchanged |
 | Slot | A fixed team, or the winner/loser of another matchup (auto-filled from staff declarations; operators can override) |
 

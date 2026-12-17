@@ -104,48 +104,48 @@ export function placeholderCatalog(config: Pick<EventConfig, 'mode' | 'customMet
 
 const EN_LISTS = { statItem: '{label}: {value}[[ [{penalty} penalty]]]', statSep: ' / ', shortStatItem: '{value}[[[{penalty} pen.]]]', shortStatSep: '/', playerSep: ', ' };
 const JA_LISTS = { statItem: '{label}：{value}[[［ペナルティ{penalty}］]]', statSep: '／', shortStatItem: '{value}[[[ペナ{penalty}]]]', shortStatSep: '/', playerSep: '、' };
-const EN_GAMES = { gameItem: '[[{ifNoWinner}Game {game}: {killerFirst} plays killer first]]', gameSep: '\n' };
-const JA_GAMES = { gameItem: '[[{ifNoWinner}第{game}試合：{killerFirst}が先にキラー]]', gameSep: '\n' };
+const EN_GAMES = { gameItem: '[[{ifNoWinner}Set {game}: {killerFirst} plays killer first]]', gameSep: '\n' };
+const JA_GAMES = { gameItem: '[[{ifNoWinner}第{game}セット：{killerFirst}が第1試合のキラー側を担当します]]', gameSep: '\n' };
 
 export const DEFAULT_AUDIENCE_FORMATS: readonly TextFormat[] = [
   {
     id: 'half',
-    name: { primary: 'Half result', ja: '本目の結果' },
+    name: { primary: 'Half result', ja: '試合の結果' },
     level: 'half',
     en: {
       full:
-        '[[[{context}] ]]Game {game} half {half} result | [[Killer pick: {killer}[[ (picked by {pickedBy})]] | ]][[{ifNoKiller}Killer picked by: {pickedBy} | ]]' +
+        '[[[{context}] ]]Set {game} half {half} result | [[Killer pick: {killer}[[ (picked by {pickedBy})]] | ]][[{ifNoKiller}Killer picked by: {pickedBy} | ]]' +
         'Killer: {killerTeam}[[ ({killerStats})]] | Survivors: {survivorTeam}[[ ({survivorStats})]]',
-      short: '[[[{context}] ]]G{game} H{half} | {killerTeam}(K) {killerStats} | {survivorTeam}(S) {survivorStats}',
+      short: '[[[{context}] ]]S{game} H{half} | {killerTeam}(K) {killerStats} | {survivorTeam}(S) {survivorStats}',
       ...EN_LISTS,
       ...EN_GAMES,
     },
     ja: {
       full:
-        '[[【{context}】]]第{game}試合 {half}本目結果｜[[使用キラー：{killer}[[（{pickedBy}が選択）]]｜]][[{ifNoKiller}キラーを選んだチーム：{pickedBy}｜]]' +
-        'キラー：{killerTeam}[[（{killerStats}）]]｜サバイバー：{survivorTeam}[[（{survivorStats}）]]',
-      short: '[[【{context}】]]第{game}試合{half}本目｜{killerTeam}(K) {killerStats}｜{survivorTeam}(S) {survivorStats}',
+        '[[【{context}】]]第{game}セット・第{half}試合の結果｜[[使用キラー：{killer}[[（{pickedBy}が選択）]]｜]][[{ifNoKiller}キラーを選んだチーム：{pickedBy}｜]]' +
+        'キラー側：{killerTeam}[[（{killerStats}）]]｜サバイバー側：{survivorTeam}[[（{survivorStats}）]]',
+      short: '[[【{context}】]]第{game}セット・第{half}試合｜{killerTeam}(K) {killerStats}｜{survivorTeam}(S) {survivorStats}',
       ...JA_LISTS,
       ...JA_GAMES,
     },
   },
   {
     id: 'game',
-    name: { primary: 'Game result', ja: '試合結果' },
+    name: { primary: 'Set result', ja: 'セットの結果' },
     level: 'game',
     en: {
       full:
-        '[[[{context}] ]]Game {game} result | [[Killer pick: {killer}[[ (picked by {pickedBy})]] | ]][[{ifNoKiller}Killer picked by: {pickedBy} | ]]' +
-        '{teamA}[[: {statsA}]] | {teamB}[[: {statsB}]] | [[{gameWinner} wins the game | ]][[{ifDraw}Draw | ]]Series {scoreA}–{scoreB}',
-      short: '[[[{context}] ]]G{game} | {teamA}[[={statsA}]] | {teamB}[[={statsB}]][[ | {gameWinner} wins]][[ | {ifDraw}Draw]]',
+        '[[[{context}] ]]Set {game} result | [[Killer pick: {killer}[[ (picked by {pickedBy})]] | ]][[{ifNoKiller}Killer picked by: {pickedBy} | ]]' +
+        '{teamA}[[: {statsA}]] | {teamB}[[: {statsB}]] | [[{gameWinner} wins the set | ]][[{ifDraw}Draw | ]]Series {scoreA}–{scoreB}',
+      short: '[[[{context}] ]]S{game} | {teamA}[[={statsA}]] | {teamB}[[={statsB}]][[ | {gameWinner} wins]][[ | {ifDraw}Draw]]',
       ...EN_LISTS,
       ...EN_GAMES,
     },
     ja: {
       full:
-        '[[【{context}】]]第{game}試合結果｜[[使用キラー：{killer}[[（{pickedBy}が選択）]]｜]][[{ifNoKiller}キラーを選んだチーム：{pickedBy}｜]]' +
-        '{teamA}[[：{statsA}]]｜{teamB}[[：{statsB}]]｜[[{gameWinner}の勝利｜]][[{ifDraw}引き分け｜]]シリーズ {scoreA}-{scoreB}',
-      short: '[[【{context}】]]第{game}試合｜{teamA}[[={statsA}]]｜{teamB}[[={statsB}]][[｜{gameWinner}の勝利]][[｜{ifDraw}引き分け]]',
+        '[[【{context}】]]第{game}セットの結果｜[[使用キラー：{killer}[[（{pickedBy}が選択）]]｜]][[{ifNoKiller}キラーを選んだチーム：{pickedBy}｜]]' +
+        '{teamA}[[（{statsA}）]]｜{teamB}[[（{statsB}）]]｜[[{gameWinner}の勝利｜]][[{ifDraw}引き分け｜]]通算 {teamA} {scoreA}-{scoreB} {teamB}',
+      short: '[[【{context}】]]第{game}セット｜{teamA}[[={statsA}]]｜{teamB}[[={statsB}]][[｜{gameWinner}の勝利]][[｜{ifDraw}引き分け]]',
       ...JA_LISTS,
       ...JA_GAMES,
     },
@@ -171,13 +171,13 @@ export const DEFAULT_AUDIENCE_FORMATS: readonly TextFormat[] = [
 export const DEFAULT_PARTICIPANT_FORMATS: readonly TextFormat[] = [
   {
     id: 'call',
-    name: { primary: 'Match call', ja: '試合案内' },
+    name: { primary: 'Match call', ja: '対戦案内' },
     level: 'matchup',
     en: {
       full: [
         '[{event} | Match call][[ {context}]]',
         '{teamA} vs {teamB}',
-        '[[Game {game}[[ half {half}]]',
+        '[[Set {game}[[ half {half}]]',
         ']][[Killer: {killer}',
         ']][[Map: {map}',
         ']][[{ifNoHalf}{killerFirst} plays killer first',
@@ -195,11 +195,11 @@ export const DEFAULT_PARTICIPANT_FORMATS: readonly TextFormat[] = [
     },
     ja: {
       full: [
-        '【{event}｜試合案内】{context}',
+        '【{event}｜対戦案内】{context}',
         '{teamA} vs {teamB}',
-        '[[第{game}試合[[ {half}本目]]',
-        ']][[{ifNoHalf}{killerFirst}が先にキラー',
-        ']][[キラー：{killerTeam}／サバイバー：{survivorTeam}',
+        '[[第{game}セット[[・第{half}試合]]',
+        ']][[{ifNoHalf}{killerFirst}が第1試合のキラー側を担当します',
+        ']][[キラー側：{killerTeam}／サバイバー側：{survivorTeam}',
         ']][[使用キラー：{killer}',
         ']][[マップ：{map}',
         ']][[{ifNoGame}{games}',

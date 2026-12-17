@@ -350,7 +350,7 @@ export function openApiDocument(): Json {
                 'Matchup id → `{id, stageId, groupId?, context?, round?, order?, scheduledAt?, bestOf, slotA, slotB, overrides, ' +
                 'games: [{map, killerPick: {id, name}|null, mapPick: {id, name}|null, pickedBy: a|b|null, halves: [{killer: a|b|null, values: {metricId: number}, timers: {metricId: startTs}, penalties?: {killer?: number, survivor?: number}}, …], declaredWinner}], ' +
                 'declaredWinner, live}`. Slots are `{kind:"team",teamId}` or `{kind:"from",matchupId,take:"winner"|"loser"}`; ' +
-                '`pickedBy` is the side that picked the killer character, `halves[].killer` the side playing killer (often set before the game). ' +
+                '`pickedBy` is the side that picked the killer character, `halves[].killer` the side playing killer (often chosen before the set). ' +
                 '`penalties` are positive hook stage penalties per side and are not included in `values`: while `config.hookPenalty.enabled`, ' +
                 'the hook stages that count are `values.hookStages − penalties.killer + penalties.survivor` (may be below 0 or above the max). ' +
                 'A running timer\'s value is `values[id] + (cursorTs-or-now − timers[id])`.',
