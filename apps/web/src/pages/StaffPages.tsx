@@ -9,17 +9,19 @@ import { EventSettings } from './staff/EventSettings';
 import { Groups } from './staff/Groups';
 import { LinksManager } from './staff/LinksManager';
 import { Matchups } from './staff/Matchups';
+import { Pools } from './staff/Pools';
 import { Results } from './staff/Results';
 import { Stages } from './staff/Stages';
 import { Teams } from './staff/Teams';
 
-type TabId = 'settings' | 'links' | 'teams' | 'stages' | 'groups' | 'bracket' | 'matchups' | 'results' | 'input' | 'texts';
+type TabId = 'settings' | 'pools' | 'links' | 'teams' | 'stages' | 'groups' | 'bracket' | 'matchups' | 'results' | 'input' | 'texts';
 
 const OPERATOR_TABS: TabId[] = ['teams', 'stages', 'groups', 'bracket', 'matchups', 'results', 'input', 'texts'];
-const ORGANIZER_TABS: TabId[] = ['settings', 'links', ...OPERATOR_TABS];
+const ORGANIZER_TABS: TabId[] = ['settings', 'pools', 'links', ...OPERATOR_TABS];
 
 const VIEWS: Record<TabId, () => React.JSX.Element> = {
   settings: EventSettings,
+  pools: Pools,
   links: LinksManager,
   teams: Teams,
   stages: Stages,

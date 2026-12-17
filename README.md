@@ -3,6 +3,7 @@
 Tournament tally & stream-overlay tool for Dead by Daylight events (1v4 and 1v1), in English and Japanese.
 
 - **Any format:** groups (with a round-robin helper), single or double elimination, and combinations of them.
+- **Killer and map pools (optional):** the organizer ticks the killers and maps in play, and clicks which maps each killer may be played on. Staff pick both per game from dropdowns.
 - **Roles via secret links:** organizer, operator, inputter, caster, and read-only API keys.
 - **Append-only event log:** live +/- counters, chase stopwatches and undo/redo. Every change is kept in the history.
 - **Delay-safe overlays:** each caster link has a stream delay. The server never sends an overlay (or the caster's control page) anything newer than *now − delay*. Casters can hold and step through updates; "show all" needs an explicit confirm.
@@ -63,6 +64,7 @@ Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an e
 | Stage | A phase of the event: groups, single_elim, double_elim or custom |
 | Matchup | Two slots, best-of-N **games**. The context label ("Group A", "Semi-final") says where it belongs |
 | Game | Two **halves**; the sides swap killer between them |
+| Killer / map pool | Optional lists in organizer → Killers & maps. A killer allows any map, or only the maps ticked for it. Maps are boxed by realm, outlined in its theme color (`REALM_COLORS` in `packages/core/src/vocab.ts`). Names (EN/JA) and realms come from [dbd-assets](https://github.com/shenapse/dbd-assets). The server rejects picks outside the pools or their allowed combinations |
 | Half | Metrics credited to the killer or survivor side. 1v4: gens / hook stages / fresh hooks. 1v1: chase time. Organizers can add custom metrics |
 | Slot | A fixed team, or the winner/loser of another matchup (auto-filled from staff declarations; operators can override) |
 
