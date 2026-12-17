@@ -492,6 +492,8 @@ export const en = {
   'tab.texts': 'Texts',
   'texts.title': 'Texts',
   'texts.matchup': 'Matchup',
+  'texts.allGroups': 'All groups',
+  'texts.noMatchupsHere': '(no matchups here)',
   'texts.game': 'Game',
   'texts.half': 'Half',
   'texts.wholeMatchup': 'Whole matchup',

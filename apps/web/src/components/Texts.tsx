@@ -6,7 +6,6 @@ import {
   currentGameHalf,
   fitText,
   LANGS,
-  matchupContext,
   participantFormats,
   renderTextFormat,
   sortedMatchups,
@@ -22,10 +21,10 @@ import {
   type TournamentState,
 } from '@dto/core';
 import { useI18n } from '../i18n';
-import { matchupTitle } from '../lib/format';
 import { useStream } from '../lib/streamContext';
 import { useToast } from '../lib/toast';
 import { CopyButton, Empty, Field } from './common';
+import { MatchupPicker } from './MatchupPicker';
 import { TextFormatsEditor } from './TextFormatEditor';
 
 // ---------------- max characters (persisted per browser) ----------------
@@ -206,52 +205,43 @@ export function ScopePicker({
   const langLabel = useId();
   const m = scope.matchupId ? state.matchups[scope.matchupId] : undefined;
   return (
-    <div className="row wrap">
-      {pickMatchup && (
-        <Field label={t('texts.matchup')} className="grow">
-          <select value={scope.matchupId ?? ''} onChange={(e) => onChange(defaultScope(state, e.target.value || null, scope.lang))}>
-            <option value="">{t('caster.noMatchup')}</option>
-            {sortedMatchups(state).map((x) => (
-              <option key={x.id} value={x.id}>
-                {matchupContext(state, x, lang)} — {matchupTitle(state, x, lang, t('common.tbd'))}
+    <div className="stack">
+      {pickMatchup && <MatchupPicker state={state} value={scope.matchupId} onChange={(id) => onChange(defaultScope(state, id, scope.lang))} />}
+      <div className="row wrap">
+        <Field label={t('texts.game')}>
+          <select
+            value={scope.game ?? ''}
+            disabled={!m}
+            onChange={(e) => onChange({ ...scope, game: e.target.value === '' ? null : Number(e.target.value), half: e.target.value === '' ? null : scope.half })}
+          >
+            <option value="">{t('texts.wholeMatchup')}</option>
+            {m?.games.map((_, i) => (
+              <option key={i} value={i}>
+                {t('input.game', { n: i + 1 })}
               </option>
             ))}
           </select>
         </Field>
-      )}
-      <Field label={t('texts.game')}>
-        <select
-          value={scope.game ?? ''}
-          disabled={!m}
-          onChange={(e) => onChange({ ...scope, game: e.target.value === '' ? null : Number(e.target.value), half: e.target.value === '' ? null : scope.half })}
-        >
-          <option value="">{t('texts.wholeMatchup')}</option>
-          {m?.games.map((_, i) => (
-            <option key={i} value={i}>
-              {t('input.game', { n: i + 1 })}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Field label={t('texts.half')}>
-        <select
-          value={scope.half ?? ''}
-          disabled={!m || scope.game === null}
-          onChange={(e) => onChange({ ...scope, half: e.target.value === '' ? null : (Number(e.target.value) as 0 | 1) })}
-        >
-          <option value="">{t('texts.wholeGame')}</option>
-          <option value={0}>{t('input.half', { n: 1 })}</option>
-          <option value={1}>{t('input.half', { n: 2 })}</option>
-        </select>
-      </Field>
-      <div className="field">
-        <span id={langLabel}>{t('texts.lang')}</span>
-        <div className="seg" role="group" aria-labelledby={langLabel}>
-          {LANGS.map((l) => (
-            <button key={l} type="button" className={scope.lang === l ? 'on' : ''} aria-pressed={scope.lang === l} onClick={() => onChange({ ...scope, lang: l })}>
-              {l === 'en' ? 'EN' : '日本語'}
-            </button>
-          ))}
+        <Field label={t('texts.half')}>
+          <select
+            value={scope.half ?? ''}
+            disabled={!m || scope.game === null}
+            onChange={(e) => onChange({ ...scope, half: e.target.value === '' ? null : (Number(e.target.value) as 0 | 1) })}
+          >
+            <option value="">{t('texts.wholeGame')}</option>
+            <option value={0}>{t('input.half', { n: 1 })}</option>
+            <option value={1}>{t('input.half', { n: 2 })}</option>
+          </select>
+        </Field>
+        <div className="field">
+          <span id={langLabel}>{t('texts.lang')}</span>
+          <div className="seg" role="group" aria-labelledby={langLabel}>
+            {LANGS.map((l) => (
+              <button key={l} type="button" className={scope.lang === l ? 'on' : ''} aria-pressed={scope.lang === l} onClick={() => onChange({ ...scope, lang: l })}>
+                {l === 'en' ? 'EN' : '日本語'}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     </div>

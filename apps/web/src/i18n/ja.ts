@@ -492,6 +492,8 @@ export const ja: Record<MessageKey, string> = {
   'tab.texts': 'テキスト',
   'texts.title': 'テキスト',
   'texts.matchup': '対戦',
+  'texts.allGroups': 'すべてのグループ',
+  'texts.noMatchupsHere': '（対戦なし）',
   'texts.game': '試合',
   'texts.half': 'ハーフ',
   'texts.wholeMatchup': '対戦全体',
