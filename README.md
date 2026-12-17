@@ -4,6 +4,7 @@ Tournament tally & stream-overlay tool for Dead by Daylight events (1v4 and 1v1)
 
 - **Any format:** groups (with a round-robin helper), single or double elimination, and combinations of them.
 - **Killer and map pools (optional):** the organizer ticks the killers and maps in play, and clicks which maps each killer may be played on. Staff pick both per game from dropdowns. In the input console, picks that are already set are locked behind **Change**, which saves killer and map together as one undoable step.
+- **Hook stage penalties (optional, 1v4):** the organizer turns them on and sets the unit (0.5 by default). Input staff set a penalty per side in each half, behind a **Change** button so it is never hit while counting.
 - **Roles via secret links:** organizer, operator, inputter, caster, and read-only API keys.
 - **Match results in the input console:** whoever runs a matchup claims it, then enters stats, compares both teams side by side per game, and declares the game and matchup winners there. Matchups and Bracket cover who plays whom and show results read-only, with a link to the console. Group ranks and advancers are declared in Stage results.
 - **Append-only event log:** live +/- counters, chase stopwatches and undo/redo. Every change is kept in the history.
@@ -68,6 +69,7 @@ Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an e
 | Killer / map pool | Optional lists in organizer → Killers & maps. A killer allows any map, or only the maps ticked for it. Maps are boxed by realm, outlined in its theme color (`REALM_COLORS` in `packages/core/src/vocab.ts`). Names (EN/JA) and realms come from [dbd-assets](https://github.com/shenapse/dbd-assets). The server rejects picks outside the pools or their allowed combinations |
 | Killer side | Which team plays killer in the first half, set per game under Matchups and changeable in the input console. With the rule in organizer → Killers & maps on, it follows the team set as picking the killer, and changing the order asks for confirmation |
 | Half | Metrics credited to the killer or survivor side. 1v4: gens / hook stages / fresh hooks. 1v1: chase time. Organizers can add custom metrics |
+| Hook stage penalty | For rule violations, set per half. On the killer side it takes hook stages away, on the survivor side it adds them; both count for the team playing killer, and may go below 0 or above 12. Tables, overlays and result texts show the adjusted number with a note. The tapped count is stored unchanged |
 | Slot | A fixed team, or the winner/loser of another matchup (auto-filled from staff declarations; operators can override) |
 
 ## API
