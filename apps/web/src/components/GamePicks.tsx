@@ -1,4 +1,14 @@
-import { gameMapName, killerPickChange, mapsForKiller, text, type GamePickChange, type Matchup, type PoolPick } from '@dto/core';
+import {
+  gameMapName,
+  killerPickChange,
+  mapsForKiller,
+  text,
+  type EventConfig,
+  type GamePickChange,
+  type GamePicks as Picks,
+  type Matchup,
+  type PoolPick,
+} from '@dto/core';
 import { useI18n } from '../i18n';
 import { byName } from '../lib/format';
 import { useStream } from '../lib/streamContext';
@@ -7,21 +17,47 @@ import { Field } from './common';
 /** Option value for a map typed as free text before pools existed. */
 const TYPED = ':typed';
 
-/**
- * Killer and map of one game, chosen from the organizer's pools. Choosing a killer limits the maps to
- * the ones it may be played on. A current value that is no longer selectable stays visible, marked.
- */
-export function GamePicks({ m, game, disabled }: { m: Matchup; game: number; disabled?: boolean }) {
-  const { t, lang } = useI18n();
+/** Which picks an event uses: those with a pool, or with a value left from before the pool changed. */
+export const usedPicks = (config: EventConfig, g: Picks) => ({
+  killer: config.killers.length > 0 || !!g.killerPick,
+  map: config.maps.length > 0 || !!g.mapPick || !!g.map,
+});
+
+/** Killer and map of one game, saved as soon as they are chosen. For setup; the input console uses GamePickEditor. */
+export function GamePicks({ m, game }: { m: Matchup; game: number }) {
+  const { t } = useI18n();
   const s = useStream();
   const g = m.games[game];
   if (!g) return null;
   const { config } = s.state;
-  const showKiller = config.killers.length > 0 || !!g.killerPick;
-  const showMap = config.maps.length > 0 || !!g.mapPick || !!g.map;
-  if (!showKiller && !showMap) return <p className="hint">{t('input.noPools')}</p>;
+  const used = usedPicks(config, g);
+  if (!used.killer && !used.map) return <p className="hint">{t('input.noPools')}</p>;
 
-  const set = (change: GamePickChange) => s.append([{ type: 'game.setPick', payload: { matchupId: m.id, game, ...change } }]);
+  const set = (change: GamePickChange) => void s.append([{ type: 'game.setPick', payload: { matchupId: m.id, game, ...change } }]);
+  return <PickSelects picks={g} onKiller={(id) => set(killerPickChange(config, g, id))} onMap={(id) => set({ mapId: id })} />;
+}
+
+/**
+ * Killer and map dropdowns, filled from the organizer's pools. The picked killer limits the maps to
+ * the ones it may be played on. A value that is no longer selectable stays visible, marked.
+ */
+export function PickSelects({
+  picks: g,
+  onKiller,
+  onMap,
+  disabled,
+  autoFocus,
+}: {
+  picks: Picks;
+  onKiller: (id: string | null) => void;
+  onMap: (id: string | null) => void;
+  disabled?: boolean;
+  /** Focus the first dropdown when it appears. */
+  autoFocus?: boolean;
+}) {
+  const { t, lang } = useI18n();
+  const { config } = useStream().state;
+  const used = usedPicks(config, g);
   const maps = mapsForKiller(config, g.killerPick?.id);
   const stale = (pick: PoolPick | null, options: { id: string }[]) =>
     pick && !options.some((o) => o.id === pick.id) ? (
@@ -32,13 +68,9 @@ export function GamePicks({ m, game, disabled }: { m: Matchup; game: number; dis
 
   return (
     <>
-      {showKiller && (
+      {used.killer && (
         <Field label={t('input.killerPick')}>
-          <select
-            value={g.killerPick?.id ?? ''}
-            disabled={disabled}
-            onChange={(e) => void set(killerPickChange(config, g, e.target.value || null))}
-          >
+          <select value={g.killerPick?.id ?? ''} disabled={disabled} autoFocus={autoFocus} onChange={(e) => onKiller(e.target.value || null)}>
             <option value="">{t('common.none')}</option>
             {stale(g.killerPick, config.killers)}
             {[...config.killers].sort(byName(lang)).map((k) => (
@@ -49,12 +81,13 @@ export function GamePicks({ m, game, disabled }: { m: Matchup; game: number; dis
           </select>
         </Field>
       )}
-      {showMap && (
+      {used.map && (
         <Field label={t('input.map')}>
           <select
             value={g.mapPick?.id ?? (g.map ? TYPED : '')}
             disabled={disabled}
-            onChange={(e) => void set({ mapId: e.target.value || null })}
+            autoFocus={autoFocus && !used.killer}
+            onChange={(e) => onMap(e.target.value || null)}
           >
             <option value="">{t('common.none')}</option>
             {stale(g.mapPick, maps)}

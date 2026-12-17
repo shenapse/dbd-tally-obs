@@ -3,11 +3,11 @@ import { creditedSide, currentGameHalf, matchupContext, metricsFor, type EventIn
 import { useI18n } from '../../i18n';
 import { sideColor, sideName } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
-import { GamePicks } from '../../components/GamePicks';
 import { DeclareMatchupWinner, SeriesScore } from '../../components/MatchupBits';
 import { onTabListKeyDown } from '../../components/common';
 import { MatchupTextsPanel } from '../../components/Texts';
 import { GameCompare } from './GameCompare';
+import { GamePickEditor } from './GamePickEditor';
 import { HalfPanel } from './HalfPanel';
 import { History } from './History';
 import { ClaimBadge, ClaimControls, type Claims } from './InputConsole';
@@ -113,9 +113,7 @@ export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
       {g && (
         <>
           <section className="card stack">
-            <div className="row wrap">
-              <GamePicks m={m} game={gi} disabled={!canEdit} />
-            </div>
+            <GamePickEditor key={gi} m={m} game={gi} canEdit={canEdit} />
             <GameCompare m={m} game={gi} canEdit={canEdit} />
           </section>
           <div className="halves">
