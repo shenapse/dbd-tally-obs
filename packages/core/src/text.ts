@@ -7,7 +7,7 @@ import type { PrivateEventInfo, PrivateMatchupInfo } from './api';
 import { formatMs, metricsFor } from './metrics';
 import { gameKillerName, gameMapName } from './pools';
 import { creditedSide, matchupContext, metricValue, otherSide, resolveSlot, seriesScore, text } from './selectors';
-import type { AB, Lang, Matchup, MetricDef, TournamentState } from './types';
+import type { AB, Game, Lang, Matchup, MetricDef, TournamentState } from './types';
 
 export interface GeneratedText {
   /** Full wording. */
@@ -51,6 +51,9 @@ const W = {
     start: 'Start',
     lobby: 'Lobby',
     pick: 'Killer pick',
+    pickedBy: (t: string) => ` (picked by ${t})`,
+    pickedByOnly: 'Killer picked by',
+    killerFirst: (t: string) => `${t} plays killer first`,
     map: 'Map',
     vs: 'vs',
   },
@@ -80,6 +83,9 @@ const W = {
     start: '開始予定',
     lobby: 'ロビー',
     pick: '使用キラー',
+    pickedBy: (t: string) => `（${t}が選択）`,
+    pickedByOnly: 'キラーを選んだチーム',
+    killerFirst: (t: string) => `${t}が先にキラー`,
     map: 'マップ',
     vs: 'vs',
   },
@@ -117,6 +123,15 @@ const detail = (pairs: [MetricDef, number][], lang: Lang) =>
 const compactValues = (pairs: [MetricDef, number][], lang: Lang) => pairs.map(([d, v]) => fmtValue(d, v, lang)).join('/');
 const compactHeader = (pairs: [MetricDef, number][], lang: Lang) => pairs.map(([d]) => text(d.label, lang)).join('/');
 
+/** Which team picked the killer (and which killer), with a trailing bar; '' if not set. */
+function pickerPart(state: TournamentState, m: Matchup, g: Game, lang: Lang): string {
+  if (!g.pickedBy) return '';
+  const w = W[lang];
+  const team = teamName(state, m, g.pickedBy, lang);
+  const killer = gameKillerName(g, lang);
+  return (killer ? `${w.pick}${w.sep}${killer}${w.pickedBy(team)}` : `${w.pickedByOnly}${w.sep}${team}`) + w.bar;
+}
+
 /** Result of one half. Null if the matchup/half doesn't exist or the killer side isn't set. `viewTs` evaluates running timers. */
 export function halfResultText(state: TournamentState, matchupId: string, game: number, half: 0 | 1, lang: Lang, viewTs?: number): GeneratedText | null {
   const m = state.matchups[matchupId];
@@ -132,7 +147,7 @@ export function halfResultText(state: TournamentState, matchupId: string, game: 
   const ctx = w.ctx(matchupContext(state, m, lang));
   const paren = (s: string) => (lang === 'ja' ? `（${s}）` : ` (${s})`);
   const full =
-    `${ctx}${w.game(game + 1)} ${w.half(half)}${lang === 'ja' ? w.halfResult : ' ' + w.halfResult}${w.bar}` +
+    `${ctx}${w.game(game + 1)} ${w.half(half)}${lang === 'ja' ? w.halfResult : ' ' + w.halfResult}${w.bar}${pickerPart(state, m, m.games[game]!, lang)}` +
     `${w.killer}${w.sep}${kName}${kv.length ? paren(detail(kv, lang)) : ''}${w.bar}` +
     `${w.survivors}${w.sep}${sName}${sv.length ? paren(detail(sv, lang)) : ''}`;
   const compact =
@@ -159,7 +174,7 @@ export function gameResultText(state: TournamentState, matchupId: string, game: 
     g.declaredWinner === 'draw' ? w.draw : g.declaredWinner ? w.winsGame(names[g.declaredWinner]) : null;
   const series = w.series(sc.a, sc.b);
   const team = (s: AB) => `${names[s]}${w.sep}${detail(vals[s], lang) || '—'}`;
-  const full = [`${ctx}${w.gameResult(game + 1)}`, team('a'), team('b'), outcome ? `${outcome}${lang === 'ja' ? `（${series}）` : ` (${series})`}` : series].join(w.bar);
+  const full = [`${ctx}${w.gameResult(game + 1)}`, pickerPart(state, m, g, lang) + team('a'), team('b'), outcome ? `${outcome}${lang === 'ja' ? `（${series}）` : ` (${series})`}` : series].join(w.bar);
   const header = compactHeader(vals.a.length >= vals.b.length ? vals.a : vals.b, lang);
   const cteam = (s: AB) => `${names[s]}=${compactValues(vals[s], lang) || '—'}`;
   const compact = [`${ctx}${w.gameShort(game + 1)} ${header}`, cteam('a'), cteam('b'), outcome ?? series].join(w.bar);
@@ -207,8 +222,9 @@ export function participantCallText(state: TournamentState, matchupId: string, l
   if (opts.game !== undefined && m.games[opts.game]) {
     const g = m.games[opts.game]!;
     lines.push(opts.half !== undefined ? `${w.game(opts.game + 1)} ${w.half(opts.half)}` : w.game(opts.game + 1));
-    const h = opts.half !== undefined ? g.halves[opts.half] : g.halves[0];
-    if (h.killer) {
+    const h = g.halves[opts.half ?? 0];
+    if (h.killer && opts.half === undefined) lines.push(w.killerFirst(h.killer === 'a' ? a : b));
+    else if (h.killer) {
       const k = h.killer === 'a' ? a : b;
       const s = h.killer === 'a' ? b : a;
       lines.push(`${w.killer}${w.sep}${k}${w.join}${w.survivors}${w.sep}${s}`);
@@ -217,6 +233,12 @@ export function participantCallText(state: TournamentState, matchupId: string, l
     if (pick) lines.push(`${w.pick}${w.sep}${pick}`);
     const map = gameMapName(g, lang);
     if (map) lines.push(`${w.map}${w.sep}${map}`);
+  } else {
+    // The matchup as a whole: who starts as killer in each game still to be decided, where known.
+    m.games.forEach((g, i) => {
+      const first = g.halves[0].killer;
+      if (first && g.declaredWinner === null) lines.push(`${w.game(i + 1)}${w.sep}${w.killerFirst(first === 'a' ? a : b)}`);
+    });
   }
   const pm = opts.matchup ?? {};
   if (pm.startTime?.trim()) lines.push(`${w.start}${w.sep}${pm.startTime.trim()}`);
