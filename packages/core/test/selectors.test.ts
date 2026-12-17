@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  compareGame,
   creditedSide,
   emptyHalf,
   groupStandings,
@@ -327,6 +328,51 @@ describe('series status', () => {
     expect(winnerTrailsSeries({ ...m, declaredWinner: 'b' })).toBe(true);
     expect(winnerTrailsSeries({ ...games(3), declaredWinner: 'b' })).toBe(false); // forfeit before any game
     expect(winnerTrailsSeries({ ...games(2, 'a', 'b'), declaredWinner: 'b' })).toBe(false); // tie
+  });
+});
+
+describe('compareGame', () => {
+  const inc = (half: 0 | 1, metric: string, delta: number): EventInput => ({ type: 'metric.inc', payload: { ref: ref('m', 0, half), metric, delta } });
+  const set = (half: 0 | 1, metric: string, value: number): EventInput => ({ type: 'metric.set', payload: { ref: ref('m', 0, half), metric, value } });
+  const killer = (k: 'a' | 'b' | null): EventInput => ({ type: 'half.setKiller', payload: { ref: ref('m'), killer: k } });
+  const base: EventInput[] = [stage('s'), matchup('m', 's', tslot(null), tslot(null))];
+  const compare = (evs: EventInput[]) => compareGame({ mode: '1v4', customMetrics: [] }, state([...base, ...evs]).matchups.m!.games[0]!);
+  const half = (k: 'a' | 'b' | null, values: Record<string, number>, timers: Record<string, number> = {}): Half => ({ ...emptyHalf(), killer: k, values, timers });
+  const chaseGame = (a: Half, b: Half) => ({ ...state(base).matchups.m!.games[0]!, halves: [a, b] as [Half, Half] });
+
+  it('pairs each metric across the two halves, gens first', () => {
+    const rows = compare([killer('a'), inc(0, 'hookStages', 9), inc(0, 'gens', 3), inc(1, 'hookStages', 7), inc(1, 'gens', 4), inc(0, 'freshHooks', 4), inc(1, 'freshHooks', 4)]);
+    expect(rows.map((r) => [r.def.id, r.a.value, r.b.value, r.diff])).toEqual([
+      ['gens', 4, 3, { side: 'a', amount: 1 }],
+      ['hookStages', 9, 7, { side: 'a', amount: 2 }],
+      ['freshHooks', 4, 4, null],
+    ]);
+  });
+
+  it('follows the killer side when it is corrected', () => {
+    const [g] = compare([killer('a'), inc(0, 'gens', 3), inc(1, 'gens', 4), killer('b')]);
+    expect(g).toMatchObject({ a: { value: 3 }, b: { value: 4 }, diff: { side: 'b', amount: 1 } });
+  });
+
+  it('tells missing values from an entered 0', () => {
+    const [missing] = compare([killer('a'), inc(1, 'gens', 4)]);
+    expect(missing).toMatchObject({ a: { value: 4 }, b: { value: null }, diff: null });
+    const [zero] = compare([killer('a'), inc(1, 'gens', 4), set(0, 'gens', 0)]);
+    expect(zero).toMatchObject({ a: { value: 4 }, b: { value: 0 }, diff: { side: 'a', amount: 4 } });
+    for (const r of compare([])) expect(r).toMatchObject({ a: { value: null }, b: { value: null }, diff: null });
+  });
+
+  it('marks running stopwatches and withholds the difference', () => {
+    const g = chaseGame(half('a', { chaseTimeMs: 60_000 }), half('b', {}, { chaseTimeMs: 1_000 }));
+    const [r] = compareGame({ mode: '1v1', customMetrics: [] }, g, 6_000);
+    expect(r).toMatchObject({ a: { value: 5_000, running: true }, b: { value: 60_000, running: false }, diff: null });
+  });
+
+  it('subtracts times as displayed', () => {
+    const diff = (a: number, b: number) =>
+      compareGame({ mode: '1v1', customMetrics: [] }, chaseGame(half('b', { chaseTimeMs: a }), half('a', { chaseTimeMs: b })))[0]!.diff;
+    expect(diff(10_005, 9_999)).toEqual({ side: 'a', amount: 10 });
+    expect(diff(10_001, 10_009)).toBeNull();
   });
 });
 

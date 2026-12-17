@@ -1,6 +1,6 @@
 import { parseDoubleElimId } from './generators/doubleElim';
 import { metricsFor } from './metrics';
-import type { AB, Half, I18nText, Lang, Matchup, MetricDef, TournamentState } from './types';
+import type { AB, EventConfig, Game, Half, I18nText, Lang, Matchup, MetricDef, TournamentState } from './types';
 
 /** Pick a language variant, falling back to primary. */
 export function text(t: I18nText | undefined | null, lang: Lang): string {
@@ -65,6 +65,45 @@ export function metricValue(half: Half, metric: MetricDef, viewTs?: number): num
 }
 
 export const isTimerRunning = (half: Half, metricId: string) => half.timers[metricId] !== undefined;
+
+export interface ComparedValue {
+  /** null = nothing entered yet (or no killer side set), as opposed to an entered 0. */
+  value: number | null;
+  running: boolean;
+}
+
+export interface ComparedMetric {
+  def: MetricDef;
+  a: ComparedValue;
+  b: ComparedValue;
+  /** The side with the larger number and by how much; null while a value is missing or running, or when equal. */
+  diff: { side: AB; amount: number } | null;
+}
+
+/**
+ * Both teams' metrics in one game, side by side. Sides swap killer between halves, so each team is
+ * credited with every metric in exactly one half. Larger is not "better": this names no winner.
+ */
+export function compareGame(config: Pick<EventConfig, 'mode' | 'customMetrics'>, game: Game, viewTs?: number): ComparedMetric[] {
+  return metricsFor(config).map((def) => {
+    const valueOf = (side: AB): ComparedValue => {
+      const half = game.halves.find((h) => creditedSide(h, def) === side);
+      const running = !!half && isTimerRunning(half, def.id);
+      if (!half || (half.values[def.id] === undefined && !running)) return { value: null, running };
+      return { value: metricValue(half, def, viewTs), running };
+    };
+    const a = valueOf('a');
+    const b = valueOf('b');
+    let diff: ComparedMetric['diff'] = null;
+    if (a.value !== null && b.value !== null && !a.running && !b.running) {
+      // Times are shown in centiseconds; subtract what is shown so the numbers always add up.
+      const shown = (v: number) => (def.kind === 'time' ? Math.floor(v / 10) * 10 : v);
+      const d = shown(a.value) - shown(b.value);
+      if (d !== 0) diff = { side: d > 0 ? 'a' : 'b', amount: Math.abs(d) };
+    }
+    return { def, a, b, diff };
+  });
+}
 
 /** Sum of each metric credited to a side across all games of a matchup. */
 export function sideTotals(state: TournamentState, m: Matchup, side: AB, viewTs?: number): Record<string, number> {
