@@ -229,7 +229,7 @@ export const ja: Record<MessageKey, string> = {
   'input.forceTake': '担当を強制的に引き継ぐ',
   'input.confirmForce': '{name} から担当を引き継ぎますか？',
   'input.heldBy': '{name} が担当中',
-  'input.free': '空き',
+  'input.free': '担当者なし',
   'input.mine': 'あなたが担当中',
   'input.open': '開く',
   'input.readOnly': '閲覧のみ — 入力するにはこの対戦を担当してください。',
