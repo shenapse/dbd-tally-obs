@@ -21,6 +21,10 @@ export function cleanI18n(t: I18nText): I18nText {
   return out;
 }
 
+/** Sort comparator by display name in `lang`. */
+export const byName = (lang: Lang) => (a: { name: I18nText }, b: { name: I18nText }) =>
+  text(a.name, lang).localeCompare(text(b.name, lang), lang, { numeric: true });
+
 export const emptyI18n = (): I18nText => ({ primary: '' });
 
 export function teamName(state: TournamentState, teamId: string | null | undefined, lang: Lang, fallback = 'TBD'): string {

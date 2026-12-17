@@ -1,4 +1,5 @@
 import { metricById } from './metrics';
+import { killerById, mapById } from './pools';
 import type { EventInput, LogEntry } from './schema';
 import type { EventConfig, Game, Half, Matchup, TournamentState } from './types';
 
@@ -6,6 +7,8 @@ export const DEFAULT_CONFIG: EventConfig = {
   name: { primary: 'New event' },
   mode: '1v4',
   customMetrics: [],
+  killers: [],
+  maps: [],
   defaultBestOf: 3,
   theme: { primary: '#e11d48', accent: '#0ea5e9' },
   sandbox: false,
@@ -25,7 +28,13 @@ export function initialState(): TournamentState {
 }
 
 export const emptyHalf = (): Half => ({ killer: null, values: {}, timers: {} });
-export const emptyGame = (): Game => ({ map: '', halves: [emptyHalf(), emptyHalf()], declaredWinner: null });
+export const emptyGame = (): Game => ({
+  map: '',
+  killerPick: null,
+  mapPick: null,
+  halves: [emptyHalf(), emptyHalf()],
+  declaredWinner: null,
+});
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
@@ -51,6 +60,20 @@ function getHalf(state: TournamentState, ref: { matchupId: string; game: number;
   return state.matchups[ref.matchupId]?.games[ref.game]?.halves[ref.half];
 }
 
+/** Give picked killers and maps their current pool names. Entries no longer in the pool keep their last name. */
+function refreshPicks(state: TournamentState): void {
+  for (const m of Object.values(state.matchups))
+    for (const g of m.games) {
+      const k = killerById(state.config, g.killerPick?.id);
+      if (k) g.killerPick = { id: k.id, name: k.name };
+      const mp = mapById(state.config, g.mapPick?.id);
+      if (mp) {
+        g.mapPick = { id: mp.id, name: mp.name };
+        g.map = mp.name.primary;
+      }
+    }
+}
+
 /** Apply one event to `state` in place. Lenient: events that no longer fit (e.g. after an undo) are ignored. */
 export function applyEvent(state: TournamentState, ev: EventInput, ts: number): void {
   switch (ev.type) {
@@ -60,6 +83,7 @@ export function applyEvent(state: TournamentState, ev: EventInput, ts: number): 
         ...state.config,
         ...Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)),
       } as EventConfig;
+      if (p.killers || p.maps) refreshPicks(state);
       return;
     }
     case 'team.upsert':
@@ -148,7 +172,27 @@ export function applyEvent(state: TournamentState, ev: EventInput, ts: number): 
     }
     case 'game.setMap': {
       const g = state.matchups[ev.payload.matchupId]?.games[ev.payload.game];
-      if (g) g.map = ev.payload.map;
+      if (!g) return;
+      g.map = ev.payload.map;
+      g.mapPick = null;
+      return;
+    }
+    case 'game.setPick': {
+      const { matchupId, game, killerId, mapId } = ev.payload;
+      const g = state.matchups[matchupId]?.games[game];
+      if (!g) return;
+      if (killerId === null) g.killerPick = null;
+      const k = killerById(state.config, killerId);
+      if (k) g.killerPick = { id: k.id, name: k.name };
+      if (mapId === null) {
+        g.mapPick = null;
+        g.map = '';
+      }
+      const mp = mapById(state.config, mapId);
+      if (mp) {
+        g.mapPick = { id: mp.id, name: mp.name };
+        g.map = mp.name.primary;
+      }
       return;
     }
     case 'game.declareWinner': {

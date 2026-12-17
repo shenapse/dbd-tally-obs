@@ -1,0 +1,831 @@
+{
+  "source": "https://github.com/shenapse/dbd-assets",
+  "commit": "554aafcbaf21cbfe116fdd8d4b744319b0c111b5",
+  "killers": [
+    {
+      "id": "the-animatronic",
+      "name": "The Animatronic",
+      "ja": "アニマトロニック",
+      "aliases": [
+        "Springtrap",
+        "William",
+        "Afton"
+      ]
+    },
+    {
+      "id": "the-artist",
+      "name": "The Artist",
+      "ja": "アーティスト",
+      "aliases": [
+        "Carmina",
+        "Caw"
+      ]
+    },
+    {
+      "id": "the-blight",
+      "name": "The Blight",
+      "ja": "ブライト",
+      "aliases": [
+        "Talbot"
+      ]
+    },
+    {
+      "id": "the-cannibal",
+      "name": "The Cannibal",
+      "ja": "カニバル",
+      "aliases": [
+        "Bubba"
+      ]
+    },
+    {
+      "id": "the-cenobite",
+      "name": "The Cenobite",
+      "ja": "セノバイト",
+      "aliases": [
+        "Pinhead"
+      ]
+    },
+    {
+      "id": "the-clown",
+      "name": "The Clown",
+      "ja": "クラウン",
+      "aliases": [
+        "Kenneth",
+        "Jeffrey"
+      ]
+    },
+    {
+      "id": "the-dark-lord",
+      "name": "The Dark Lord",
+      "ja": "ダークロード",
+      "aliases": [
+        "Dracula"
+      ]
+    },
+    {
+      "id": "the-deathslinger",
+      "name": "The Deathslinger",
+      "ja": "デススリンガー",
+      "aliases": [
+        "Caleb"
+      ]
+    },
+    {
+      "id": "the-demogorgon",
+      "name": "The Demogorgon",
+      "ja": "デモゴルゴン",
+      "aliases": [
+        "Demo"
+      ]
+    },
+    {
+      "id": "the-doctor",
+      "name": "The Doctor",
+      "ja": "ドクター",
+      "aliases": [
+        "Herman"
+      ]
+    },
+    {
+      "id": "the-dredge",
+      "name": "The Dredge",
+      "ja": "ドレッジ",
+      "aliases": [
+        "Gregory",
+        "Greg"
+      ]
+    },
+    {
+      "id": "the-executioner",
+      "name": "The Executioner",
+      "ja": "エクセキューショナー",
+      "aliases": [
+        "Pyramid Head"
+      ]
+    },
+    {
+      "id": "the-first",
+      "name": "The First",
+      "ja": "ファースト",
+      "aliases": [
+        "Henry Creel",
+        "ST Vecna",
+        "001",
+        "Mr. Whatsit"
+      ]
+    },
+    {
+      "id": "the-ghost-face",
+      "name": "The Ghost Face",
+      "ja": "ゴーストフェイス",
+      "aliases": [
+        "Danny",
+        "GF"
+      ]
+    },
+    {
+      "id": "the-ghoul",
+      "name": "The Ghoul",
+      "ja": "グール",
+      "aliases": [
+        "Ken",
+        "Kaneki"
+      ]
+    },
+    {
+      "id": "the-good-guy",
+      "name": "The Good Guy",
+      "ja": "グッドガイ",
+      "aliases": [
+        "Chucky",
+        "Doll",
+        "Charles"
+      ]
+    },
+    {
+      "id": "the-hag",
+      "name": "The Hag",
+      "ja": "ハグ",
+      "aliases": [
+        "Lisa"
+      ]
+    },
+    {
+      "id": "the-hillbilly",
+      "name": "The Hillbilly",
+      "ja": "ヒルビリー",
+      "aliases": [
+        "Max"
+      ]
+    },
+    {
+      "id": "the-houndmaster",
+      "name": "The Houndmaster",
+      "ja": "ハウンドマスター",
+      "aliases": [
+        "HM",
+        "Portia"
+      ]
+    },
+    {
+      "id": "the-huntress",
+      "name": "The Huntress",
+      "ja": "ハントレス",
+      "aliases": [
+        "Anna"
+      ]
+    },
+    {
+      "id": "the-judgement",
+      "name": "The Judgement",
+      "ja": "ジャッジメント"
+    },
+    {
+      "id": "the-knight",
+      "name": "The Knight",
+      "ja": "ナイト",
+      "aliases": [
+        "Tarhos"
+      ]
+    },
+    {
+      "id": "the-krasue",
+      "name": "The Krasue",
+      "ja": "ガスー",
+      "aliases": [
+        "Burong",
+        "Sukapat"
+      ]
+    },
+    {
+      "id": "the-legion",
+      "name": "The Legion",
+      "ja": "リージョン",
+      "aliases": [
+        "Frank",
+        "Julie",
+        "Joey",
+        "Susie"
+      ]
+    },
+    {
+      "id": "the-lich",
+      "name": "The Lich",
+      "ja": "リッチ",
+      "aliases": [
+        "Vecna"
+      ]
+    },
+    {
+      "id": "the-mastermind",
+      "name": "The Mastermind",
+      "ja": "ウェスカー",
+      "aliases": [
+        "Albert",
+        "Wesker"
+      ]
+    },
+    {
+      "id": "the-nemesis",
+      "name": "The Nemesis",
+      "ja": "ネメシス",
+      "aliases": [
+        "Nemmy"
+      ]
+    },
+    {
+      "id": "the-nightmare",
+      "name": "The Nightmare",
+      "ja": "ナイトメア",
+      "aliases": [
+        "Freddy",
+        "Krueger"
+      ]
+    },
+    {
+      "id": "the-nurse",
+      "name": "The Nurse",
+      "ja": "ナース",
+      "aliases": [
+        "Sally"
+      ]
+    },
+    {
+      "id": "the-oni",
+      "name": "The Oni",
+      "ja": "鬼",
+      "aliases": [
+        "Kazan"
+      ]
+    },
+    {
+      "id": "the-onryo",
+      "name": "The Onryo",
+      "ja": "怨霊",
+      "aliases": [
+        "Sadako"
+      ]
+    },
+    {
+      "id": "the-pig",
+      "name": "The Pig",
+      "ja": "ピッグ",
+      "aliases": [
+        "Amanda"
+      ]
+    },
+    {
+      "id": "the-plague",
+      "name": "The Plague",
+      "ja": "プレイグ",
+      "aliases": [
+        "Adiris"
+      ]
+    },
+    {
+      "id": "the-shape",
+      "name": "The Shape",
+      "ja": "シェイプ",
+      "aliases": [
+        "Myers",
+        "Michael"
+      ]
+    },
+    {
+      "id": "the-singularity",
+      "name": "The Singularity",
+      "ja": "シンギュラリティ",
+      "aliases": [
+        "Larry"
+      ]
+    },
+    {
+      "id": "the-skull-merchant",
+      "name": "The Skull Merchant",
+      "ja": "スカルマーチャント",
+      "aliases": [
+        "Adriana",
+        "SM"
+      ]
+    },
+    {
+      "id": "the-slasher",
+      "name": "The Slasher",
+      "ja": "スラッシャー",
+      "aliases": [
+        "Jason",
+        "Voorhees"
+      ]
+    },
+    {
+      "id": "the-spirit",
+      "name": "The Spirit",
+      "ja": "スピリット",
+      "aliases": [
+        "Rin"
+      ]
+    },
+    {
+      "id": "the-terrifier",
+      "name": "The Terrifier",
+      "ja": "テリファー",
+      "aliases": [
+        "Art the Clown",
+        "Art"
+      ]
+    },
+    {
+      "id": "the-trapper",
+      "name": "The Trapper",
+      "ja": "トラッパー",
+      "aliases": [
+        "Evan",
+        "Strong"
+      ]
+    },
+    {
+      "id": "the-trickster",
+      "name": "The Trickster",
+      "ja": "トリックスター",
+      "aliases": [
+        "Ji-Woon"
+      ]
+    },
+    {
+      "id": "the-twins",
+      "name": "The Twins",
+      "ja": "ツインズ",
+      "aliases": [
+        "Charlotte",
+        "Victor",
+        "Viktor"
+      ]
+    },
+    {
+      "id": "the-unknown",
+      "name": "The Unknown",
+      "ja": "アンノウン",
+      "aliases": [
+        "Lenny"
+      ]
+    },
+    {
+      "id": "the-wraith",
+      "name": "The Wraith",
+      "ja": "レイス",
+      "aliases": [
+        "Philip",
+        "Ojomo"
+      ]
+    },
+    {
+      "id": "the-xenomorph",
+      "name": "The Xenomorph",
+      "ja": "ゼノモーフ",
+      "aliases": [
+        "Alien"
+      ]
+    }
+  ],
+  "maps": [
+    {
+      "id": "azarov-s-resting-place",
+      "name": "Azarov's Resting Place",
+      "ja": "アザロフの休憩所",
+      "realm": "autohaven-wreckers",
+      "aliases": [
+        "Azarov"
+      ]
+    },
+    {
+      "id": "badham-preschool",
+      "name": "Badham Preschool",
+      "ja": "バダム幼稚園",
+      "realm": "springwood",
+      "aliases": [
+        "Badham"
+      ]
+    },
+    {
+      "id": "blood-lodge",
+      "name": "Blood Lodge",
+      "ja": "ブラッド・ロッジ",
+      "realm": "autohaven-wreckers"
+    },
+    {
+      "id": "coal-tower-1",
+      "name": "Coal Tower 1",
+      "ja": "コール・タワー 1",
+      "realm": "the-macmillan-estate",
+      "aliases": [
+        "CT1"
+      ]
+    },
+    {
+      "id": "coal-tower-2",
+      "name": "Coal Tower 2",
+      "ja": "コール・タワー 2",
+      "realm": "the-macmillan-estate",
+      "aliases": [
+        "CT2"
+      ]
+    },
+    {
+      "id": "dead-dawg-saloon",
+      "name": "Dead Dawg Saloon",
+      "ja": "死んだ犬の酒場",
+      "realm": "grave-of-glenvale",
+      "aliases": [
+        "DDS"
+      ]
+    },
+    {
+      "id": "dead-sands",
+      "name": "Dead Sands",
+      "ja": "死の砂漠",
+      "realm": "forsaken-boneyard"
+    },
+    {
+      "id": "disturbed-ward",
+      "name": "Disturbed Ward",
+      "ja": "ディスターブド・ウォード",
+      "realm": "crotus-prenn-asylum"
+    },
+    {
+      "id": "eyrie-of-crows",
+      "name": "Eyrie of Crows",
+      "ja": "カラスの巣",
+      "realm": "forsaken-boneyard"
+    },
+    {
+      "id": "fallen-refuge",
+      "name": "Fallen Refuge",
+      "ja": "落ちた避難所",
+      "realm": "withered-isle"
+    },
+    {
+      "id": "family-residence",
+      "name": "Family Residence",
+      "ja": "ファミリー・レジデンス",
+      "realm": "yamaoka-estate"
+    },
+    {
+      "id": "father-campbell-s-chapel",
+      "name": "Father Campbell's Chapel",
+      "ja": "ファザー・キャンベルズ・チャペル",
+      "realm": "crotus-prenn-asylum"
+    },
+    {
+      "id": "forgotten-ruins",
+      "name": "Forgotten Ruins",
+      "ja": "忘れ去られた遺跡",
+      "realm": "the-decimated-borgo"
+    },
+    {
+      "id": "fractured-cowshed",
+      "name": "Fractured Cowshed",
+      "ja": "フラクチャード・カウシェッド",
+      "realm": "coldwind-farm"
+    },
+    {
+      "id": "freddy-fazbear-s-pizza",
+      "name": "Freddy Fazbear's Pizza",
+      "ja": "フレディファズベアーズピザ",
+      "realm": "withered-isle"
+    },
+    {
+      "id": "garden-of-joy",
+      "name": "Garden of Joy",
+      "ja": "喜びの庭",
+      "realm": "withered-isle"
+    },
+    {
+      "id": "gas-heaven",
+      "name": "Gas Heaven",
+      "ja": "ガス・ヘヴン",
+      "realm": "autohaven-wreckers"
+    },
+    {
+      "id": "greenville-square",
+      "name": "Greenville Square",
+      "ja": "グリーンビル広場",
+      "realm": "withered-isle"
+    },
+    {
+      "id": "grim-pantry",
+      "name": "Grim Pantry",
+      "ja": "おぞましい貯蔵室",
+      "realm": "backwater-swamp"
+    },
+    {
+      "id": "groaning-storehouse",
+      "name": "Groaning Storehouse",
+      "ja": "グロウニング・ストアハウス",
+      "realm": "the-macmillan-estate"
+    },
+    {
+      "id": "hartshorne-mall",
+      "name": "Hartshorne Mall",
+      "ja": "ハートショーンモール",
+      "realm": "the-subdivisions"
+    },
+    {
+      "id": "hawkins-national-laboratory",
+      "name": "Hawkins National Laboratory",
+      "ja": "ホーキンス国立研究所",
+      "realm": "hawkins-national-laboratory",
+      "aliases": [
+        "Hawkins"
+      ]
+    },
+    {
+      "id": "ironworks-of-misery",
+      "name": "Ironworks of Misery",
+      "ja": "アイアン・ワークス・オブ・ミザリー",
+      "realm": "the-macmillan-estate"
+    },
+    {
+      "id": "lampkin-lane",
+      "name": "Lampkin Lane",
+      "ja": "ランプキン・レーン",
+      "realm": "haddonfield"
+    },
+    {
+      "id": "midwich-elementary-school",
+      "name": "Midwich Elementary School",
+      "ja": "ミッドウィッチ小学校",
+      "realm": "silent-hill",
+      "aliases": [
+        "Midwich"
+      ]
+    },
+    {
+      "id": "mother-s-dwelling",
+      "name": "Mother's Dwelling",
+      "ja": "マザーズ・ドゥエリング",
+      "realm": "red-forest"
+    },
+    {
+      "id": "mount-ormond-resort",
+      "name": "Mount Ormond Resort",
+      "ja": "オーモンド山のリゾート",
+      "realm": "ormond",
+      "aliases": [
+        "Ormond Resort",
+        "MOR"
+      ]
+    },
+    {
+      "id": "nostromo-wreckage",
+      "name": "Nostromo Wreckage",
+      "ja": "ノストロモ号の残骸",
+      "realm": "dvarka-deepwood"
+    },
+    {
+      "id": "ormond-lake-mine",
+      "name": "Ormond Lake Mine",
+      "ja": "オーモンド湖採掘場",
+      "realm": "ormond",
+      "aliases": [
+        "OLM"
+      ]
+    },
+    {
+      "id": "raccoon-city-police-station",
+      "name": "Raccoon City Police Station",
+      "ja": "ラクーンシティ警察署",
+      "realm": "raccoon-city",
+      "aliases": [
+        "RPD"
+      ]
+    },
+    {
+      "id": "raccoon-city-police-station-east-wing",
+      "name": "Raccoon City Police Station East Wing",
+      "ja": "ラクーンシティ警察署東棟",
+      "realm": "raccoon-city"
+    },
+    {
+      "id": "raccoon-city-police-station-west-wing",
+      "name": "Raccoon City Police Station West Wing",
+      "ja": "ラクーンシティ警察署西棟",
+      "realm": "raccoon-city"
+    },
+    {
+      "id": "rancid-abattoir",
+      "name": "Rancid Abattoir",
+      "ja": "ランシッド・アバトワー",
+      "realm": "coldwind-farm"
+    },
+    {
+      "id": "rotten-fields",
+      "name": "Rotten Fields",
+      "ja": "ロトン・フィールズ",
+      "realm": "coldwind-farm"
+    },
+    {
+      "id": "sanctum-of-wrath",
+      "name": "Sanctum of Wrath",
+      "ja": "怒りの聖所",
+      "realm": "yamaoka-estate"
+    },
+    {
+      "id": "shelter-woods",
+      "name": "Shelter Woods",
+      "ja": "シェルター・ウッズ",
+      "realm": "the-macmillan-estate"
+    },
+    {
+      "id": "suffocation-pit",
+      "name": "Suffocation Pit",
+      "ja": "サファケーション・ピット",
+      "realm": "the-macmillan-estate"
+    },
+    {
+      "id": "the-game",
+      "name": "The Game",
+      "ja": "ザ・ゲーム",
+      "realm": "gideon-meat-plant"
+    },
+    {
+      "id": "the-pale-rose",
+      "name": "The Pale Rose",
+      "ja": "ペイル・ローズ",
+      "realm": "backwater-swamp"
+    },
+    {
+      "id": "the-shattered-square",
+      "name": "The Shattered Square",
+      "ja": "瓦礫と化した広場",
+      "realm": "the-decimated-borgo"
+    },
+    {
+      "id": "the-temple-of-purgation",
+      "name": "The Temple of Purgation",
+      "ja": "浄罪の神殿",
+      "realm": "red-forest"
+    },
+    {
+      "id": "the-thompson-house",
+      "name": "The Thompson House",
+      "ja": "トンプソン・ハウス",
+      "realm": "coldwind-farm"
+    },
+    {
+      "id": "toba-landing",
+      "name": "Toba Landing",
+      "ja": "トーバ着陸地点",
+      "realm": "dvarka-deepwood"
+    },
+    {
+      "id": "torment-creek",
+      "name": "Torment Creek",
+      "ja": "トーメント・クリーク",
+      "realm": "coldwind-farm"
+    },
+    {
+      "id": "treatment-theatre",
+      "name": "Treatment Theatre",
+      "ja": "治療シアター",
+      "realm": "lery-s-memorial-institute",
+      "aliases": [
+        "Lery"
+      ]
+    },
+    {
+      "id": "trickster-s-delusion",
+      "name": "Trickster's Delusion",
+      "ja": "トリックスターの妄想",
+      "realm": "sleepless-district"
+    },
+    {
+      "id": "wrecker-s-yard",
+      "name": "Wrecker's Yard",
+      "ja": "レッカーズ・ヤード",
+      "realm": "autohaven-wreckers",
+      "aliases": [
+        "Wreckers",
+        "Wrecker's",
+        "Yard"
+      ]
+    },
+    {
+      "id": "wretched-shop",
+      "name": "Wretched Shop",
+      "ja": "レッチド・ショップ",
+      "realm": "autohaven-wreckers"
+    }
+  ],
+  "realms": [
+    {
+      "id": "autohaven-wreckers",
+      "name": "Autohaven Wreckers",
+      "ja": "オートヘイヴン・レッカーズ"
+    },
+    {
+      "id": "backwater-swamp",
+      "name": "Backwater Swamp",
+      "ja": "バックウォーター・スワンプ"
+    },
+    {
+      "id": "coldwind-farm",
+      "name": "Coldwind Farm",
+      "ja": "コールドウィンド・ファーム"
+    },
+    {
+      "id": "crotus-prenn-asylum",
+      "name": "Crotus Prenn Asylum",
+      "ja": "クロータス・プレン・アサイラム"
+    },
+    {
+      "id": "dvarka-deepwood",
+      "name": "Dvarka Deepwood",
+      "ja": "ドヴァルカ・ディープウッド"
+    },
+    {
+      "id": "forsaken-boneyard",
+      "name": "Forsaken Boneyard",
+      "ja": "荒れ果てた墓場"
+    },
+    {
+      "id": "gideon-meat-plant",
+      "name": "Gideon Meat Plant",
+      "ja": "ギデオン食肉工場"
+    },
+    {
+      "id": "grave-of-glenvale",
+      "name": "Grave of Glenvale",
+      "ja": "グレンベールの墓場"
+    },
+    {
+      "id": "haddonfield",
+      "name": "Haddonfield",
+      "ja": "ハドンフィールド"
+    },
+    {
+      "id": "hawkins-national-laboratory",
+      "name": "Hawkins National Laboratory",
+      "ja": "ホーキンス国立研究所"
+    },
+    {
+      "id": "lery-s-memorial-institute",
+      "name": "Lery's Memorial Institute",
+      "ja": "レリー記念研究所"
+    },
+    {
+      "id": "ormond",
+      "name": "Ormond",
+      "ja": "オーモンド"
+    },
+    {
+      "id": "raccoon-city",
+      "name": "Raccoon City",
+      "ja": "ラクーンシティ"
+    },
+    {
+      "id": "red-forest",
+      "name": "Red Forest",
+      "ja": "レッド・フォレスト"
+    },
+    {
+      "id": "silent-hill",
+      "name": "Silent Hill",
+      "ja": "サイレントヒル"
+    },
+    {
+      "id": "sleepless-district",
+      "name": "Sleepless District",
+      "ja": "眠らない界隈"
+    },
+    {
+      "id": "springwood",
+      "name": "Springwood",
+      "ja": "スプリングウッド"
+    },
+    {
+      "id": "the-decimated-borgo",
+      "name": "The Decimated Borgo",
+      "ja": "壊滅したボルゴ"
+    },
+    {
+      "id": "the-macmillan-estate",
+      "name": "The Macmillan Estate",
+      "ja": "マクミラン・エステート"
+    },
+    {
+      "id": "the-subdivisions",
+      "name": "The Subdivisions",
+      "ja": "新興住宅地"
+    },
+    {
+      "id": "withered-isle",
+      "name": "Withered Isle",
+      "ja": "枯死の島"
+    },
+    {
+      "id": "yamaoka-estate",
+      "name": "Yamaoka Estate",
+      "ja": "山岡邸"
+    }
+  ]
+}

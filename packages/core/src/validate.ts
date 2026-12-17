@@ -1,4 +1,5 @@
 import { metricById } from './metrics';
+import { killerById, mapById, mapsForKiller } from './pools';
 import type { EventInput } from './schema';
 import type { Projector } from './reducer';
 import type { Slot, TournamentState } from './types';
@@ -24,6 +25,11 @@ export function validateAgainstState(proj: Projector, ev: EventInput): string | 
         if (m.min > m.max) return 'invalid_metric_range';
         ids.add(m.id);
       }
+      const { killers = s.config.killers, maps = s.config.maps } = ev.payload;
+      const mapIds = new Set(maps.map((m) => m.id));
+      if (mapIds.size !== maps.length) return 'duplicate_map';
+      if (new Set(killers.map((k) => k.id)).size !== killers.length) return 'duplicate_killer';
+      if (killers.some((k) => k.mapIds?.some((m) => !mapIds.has(m)))) return 'unknown_map';
       return null;
     }
     case 'team.upsert':
@@ -75,7 +81,22 @@ export function validateAgainstState(proj: Projector, ev: EventInput): string | 
       else if (ev.type === 'timer.stop' && h.timers[def.id] === undefined) return 'timer_not_running';
       return null;
     }
+    case 'game.setPick': {
+      const { matchupId, game, killerId, mapId } = ev.payload;
+      const g = s.matchups[matchupId]?.games[game];
+      if (!g) return 'unknown_game';
+      if (killerId && !killerById(s.config, killerId)) return 'unknown_killer';
+      if (mapId && !mapById(s.config, mapId)) return 'unknown_map';
+      // The combination after this change must be one the organizer allows.
+      const k = killerId === undefined ? g.killerPick?.id : killerId;
+      const m = mapId === undefined ? g.mapPick?.id : mapId;
+      if (m && killerById(s.config, k)?.mapIds && !mapsForKiller(s.config, k).some((x) => x.id === m)) return 'map_not_allowed';
+      return null;
+    }
     case 'game.setMap':
+      if (!s.matchups[ev.payload.matchupId]?.games[ev.payload.game]) return 'unknown_game';
+      // With a map pool, maps are picked from it (clearing is always fine).
+      return ev.payload.map.trim() && s.config.maps.length ? 'map_pool_only' : null;
     case 'game.declareWinner':
       return s.matchups[ev.payload.matchupId]?.games[ev.payload.game] ? null : 'unknown_game';
     case 'matchup.setLive': {

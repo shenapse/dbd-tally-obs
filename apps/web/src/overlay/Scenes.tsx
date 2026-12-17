@@ -3,6 +3,8 @@ import {
   creditedSide,
   currentGameHalf,
   defaultLayout,
+  gameKillerName,
+  gameMapName,
   groupsOfStage,
   groupStandings,
   isTimerRunning,
@@ -190,7 +192,9 @@ function GameResult(props: SceneProps) {
       <PanelLogo state={state} />
       <div className="ov-panel-title">
         {tr(lang, 'ov.game', { n: gi + 1 })}
-        {g.map && <span className="ov-sub"> · {g.map}</span>}
+        {[gameKillerName(g, lang), gameMapName(g, lang)].filter(Boolean).map((x, i) => (
+          <span key={i} className="ov-sub"> · {x}</span>
+        ))}
       </div>
       <div className="ov-panel-sub">{matchupContext(state, m, lang)}</div>
       <table className="ov-table">

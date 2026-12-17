@@ -3,6 +3,7 @@ import { creditedSide, currentGameHalf, matchupContext, metricsFor, type EventIn
 import { useI18n } from '../../i18n';
 import { sideColor, sideName } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
+import { GamePicks } from '../../components/GamePicks';
 import { SeriesScore } from '../../components/MatchupBits';
 import { onTabListKeyDown } from '../../components/common';
 import { MatchupTextsPanel } from '../../components/Texts';
@@ -112,7 +113,7 @@ export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
       {g && (
         <>
           <section className="card row wrap game-bar">
-            <MapField m={m} game={gi} value={g.map} disabled={!canEdit} />
+            <GamePicks m={m} game={gi} disabled={!canEdit} />
             <div className="field">
               <span>{t('input.declareGame')}</span>
               <div className="row tight">
@@ -147,28 +148,5 @@ export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
 
       <History m={m} canUndo={canEdit || claims.isOp} actorLabel={claims.actorLabel} />
     </div>
-  );
-}
-
-function MapField({ m, game, value, disabled }: { m: Matchup; game: number; value: string; disabled: boolean }) {
-  const { t } = useI18n();
-  const s = useStream();
-  const [v, setV] = useState(value);
-  useEffect(() => setV(value), [value]);
-  const commit = () => {
-    if (v.trim() !== value) void s.append([{ type: 'game.setMap', payload: { matchupId: m.id, game, map: v.trim() } }]);
-  };
-  return (
-    <label className="field grow">
-      <span>{t('input.map')}</span>
-      <input
-        value={v}
-        maxLength={80}
-        disabled={disabled}
-        onChange={(e) => setV(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
-      />
-    </label>
   );
 }

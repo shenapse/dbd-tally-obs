@@ -5,6 +5,7 @@
 
 import type { PrivateEventInfo, PrivateMatchupInfo } from './api';
 import { formatMs, metricsFor } from './metrics';
+import { gameKillerName, gameMapName } from './pools';
 import { creditedSide, matchupContext, metricValue, otherSide, resolveSlot, seriesScore, text } from './selectors';
 import type { AB, Lang, Matchup, MetricDef, TournamentState } from './types';
 
@@ -49,6 +50,7 @@ const W = {
     call: 'Match call',
     start: 'Start',
     lobby: 'Lobby',
+    pick: 'Killer pick',
     map: 'Map',
     vs: 'vs',
   },
@@ -77,6 +79,7 @@ const W = {
     call: '試合案内',
     start: '開始予定',
     lobby: 'ロビー',
+    pick: '使用キラー',
     map: 'マップ',
     vs: 'vs',
   },
@@ -210,7 +213,10 @@ export function participantCallText(state: TournamentState, matchupId: string, l
       const s = h.killer === 'a' ? b : a;
       lines.push(`${w.killer}${w.sep}${k}${w.join}${w.survivors}${w.sep}${s}`);
     }
-    if (g.map.trim()) lines.push(`${w.map}${w.sep}${g.map.trim()}`);
+    const pick = gameKillerName(g, lang);
+    if (pick) lines.push(`${w.pick}${w.sep}${pick}`);
+    const map = gameMapName(g, lang);
+    if (map) lines.push(`${w.map}${w.sep}${map}`);
   }
   const pm = opts.matchup ?? {};
   if (pm.startTime?.trim()) lines.push(`${w.start}${w.sep}${pm.startTime.trim()}`);
