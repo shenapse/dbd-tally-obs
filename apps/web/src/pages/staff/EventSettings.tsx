@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { BUILTIN_METRICS, text, type EventConfig, type MetricDef, type Mode } from '@dto/core';
+import { BUILTIN_METRICS, isPenaltyAmount, PENALTY_MAX, text, type EventConfig, type MetricDef, type Mode } from '@dto/core';
 import { useI18n } from '../../i18n';
 import { cleanI18n } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
@@ -12,7 +12,7 @@ import { ExportPanel, RehearsalPanel } from './EventTools';
 type Draft = Omit<EventConfig, 'sandbox' | 'killers' | 'maps' | 'pickerPlaysKillerFirst'>;
 
 function toDraft(c: EventConfig): Draft {
-  return structuredClone({ name: c.name, mode: c.mode, customMetrics: c.customMetrics, defaultBestOf: c.defaultBestOf, theme: c.theme });
+  return structuredClone({ name: c.name, mode: c.mode, customMetrics: c.customMetrics, defaultBestOf: c.defaultBestOf, hookPenalty: c.hookPenalty, theme: c.theme });
 }
 
 export function EventSettings() {
@@ -37,6 +37,9 @@ export function EventSettings() {
   const save = async (e: FormEvent) => {
     e.preventDefault();
     const theme = { primary: draft.theme.primary, accent: draft.theme.accent, ...(draft.theme.logoUrl?.trim() ? { logoUrl: draft.theme.logoUrl.trim() } : {}) };
+    // The unit field is hidden while penalties are off, so a half-typed unit can't be corrected there: keep the saved one.
+    const unitOk = draft.hookPenalty.unit > 0 && isPenaltyAmount(draft.hookPenalty.unit);
+    const hookPenalty = unitOk ? draft.hookPenalty : { ...draft.hookPenalty, unit: s.state.config.hookPenalty.unit };
     const ok = await s.append([
       {
         type: 'config.set',
@@ -44,6 +47,7 @@ export function EventSettings() {
           name: cleanI18n(draft.name),
           mode: draft.mode,
           defaultBestOf: draft.defaultBestOf,
+          hookPenalty,
           theme,
           customMetrics: draft.customMetrics.map((m) => ({ ...m, label: cleanI18n(m.label), builtin: undefined })),
         },
@@ -54,6 +58,9 @@ export function EventSettings() {
       toast.push('success', t('settings.saved'));
     }
   };
+
+  const penaltiesEntered = () => Object.values(s.state.matchups).some((m) => m.games.some((g) => g.halves.some((h) => h.penalties)));
+  const updatePenalty = (patch: Partial<Draft['hookPenalty']>) => update({ hookPenalty: { ...draft.hookPenalty, ...patch } });
 
   const isTime = (m: MetricDef) => m.kind === 'time';
   const scale = (m: MetricDef) => (isTime(m) ? 1000 : 1);
@@ -76,6 +83,33 @@ export function EventSettings() {
           </div>
           {draft.mode !== s.state.config.mode && <p className="notice warn">{t('settings.modeWarn')}</p>}
         </section>
+
+        {draft.mode === '1v4' && (
+          <section className="card stack">
+            <h3>{t('settings.penalty')}</h3>
+            <label className="check">
+              <input type="checkbox" checked={draft.hookPenalty.enabled} onChange={(e) => updatePenalty({ enabled: e.target.checked })} />
+              {t('settings.penaltyOn')}
+            </label>
+            {draft.hookPenalty.enabled && (
+              <div className="row wrap">
+                <Field label={t('settings.penaltyUnit')}>
+                  <input
+                    type="number"
+                    required
+                    min={0.01}
+                    max={PENALTY_MAX}
+                    step={0.01}
+                    value={draft.hookPenalty.unit || ''}
+                    onChange={(e) => updatePenalty({ unit: Number(e.target.value) })}
+                  />
+                </Field>
+              </div>
+            )}
+            <p className="hint">{t('settings.penaltyHint')}</p>
+            {!draft.hookPenalty.enabled && penaltiesEntered() && <p className="notice warn">{t('settings.penaltyOffWarn')}</p>}
+          </section>
+        )}
 
         <section className="card stack">
           <h3>{t('settings.theme')}</h3>

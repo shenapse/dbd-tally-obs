@@ -35,6 +35,7 @@ const SAMPLES: Record<Exclude<EventType, 'revoke'>, EventInput> = {
   'metric.set': { type: 'metric.set', payload: { ref: ref('m1'), metric: 'gens', value: 1 } },
   'timer.start': { type: 'timer.start', payload: { ref: ref('m1'), metric: 'chaseTimeMs' } },
   'timer.stop': { type: 'timer.stop', payload: { ref: ref('m1'), metric: 'chaseTimeMs' } },
+  'half.setPenalty': { type: 'half.setPenalty', payload: { ref: ref('m1'), killer: 0.5 } },
   'game.setMap': { type: 'game.setMap', payload: { matchupId: 'm1', game: 0, map: 'x' } },
   'game.setPick': { type: 'game.setPick', payload: { matchupId: 'm1', game: 0, killerId: null } },
   'game.declareWinner': { type: 'game.declareWinner', payload: { matchupId: 'm1', game: 0, winner: 'a' } },
@@ -55,7 +56,7 @@ const ctx = (role: Role, claims: [string, string][] = [['m1', 'me']]): AuthConte
 describe('type sets', () => {
   it('input, config and declaration sets are as documented', () => {
     expect([...INPUT_TYPES].sort()).toEqual(
-      ['half.setKiller', 'metric.inc', 'metric.set', 'timer.start', 'timer.stop', 'game.setMap', 'game.setPick', 'game.declareWinner', 'matchup.declareWinner', 'matchup.setLive'].sort(),
+      ['half.setKiller', 'metric.inc', 'metric.set', 'timer.start', 'timer.stop', 'half.setPenalty', 'game.setMap', 'game.setPick', 'game.declareWinner', 'matchup.declareWinner', 'matchup.setLive'].sort(),
     );
     expect([...DECLARATION_TYPES].sort()).toEqual(['game.declareWinner', 'matchup.declareWinner', 'stage.declareResults'].sort());
     for (const t of CONFIG_TYPES) expect(INPUT_TYPES.has(t)).toBe(false);
@@ -167,6 +168,7 @@ describe('eventMatchupId / underlyingType', () => {
       'metric.set': 'm1',
       'timer.start': 'm1',
       'timer.stop': 'm1',
+      'half.setPenalty': 'm1',
       'game.setMap': 'm1',
       'game.setPick': 'm1',
       'game.declareWinner': 'm1',

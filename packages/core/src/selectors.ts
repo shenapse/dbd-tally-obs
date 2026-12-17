@@ -1,5 +1,6 @@
 import { parseDoubleElimId } from './generators/doubleElim';
 import { metricsFor } from './metrics';
+import { addPenalties, applyPenalty, HOOK_METRIC_ID, hookPenalty, round2, type HookPenalty } from './penalties';
 import type { AB, EventConfig, Game, Half, I18nText, Lang, Matchup, MetricDef, TournamentState } from './types';
 
 /** Pick a language variant, falling back to primary. */
@@ -56,7 +57,7 @@ export function creditedSide(half: Half, metric: MetricDef): AB | null {
   return metric.side === 'killer' ? half.killer : otherSide(half.killer);
 }
 
-/** Metric value, including a running stopwatch measured at `viewTs` (the viewer's stream time). */
+/** Metric value as entered (without penalties), including a running stopwatch measured at `viewTs` (the viewer's stream time). */
 export function metricValue(half: Half, metric: MetricDef, viewTs?: number): number {
   const base = half.values[metric.id] ?? 0;
   const start = half.timers[metric.id];
@@ -64,12 +65,18 @@ export function metricValue(half: Half, metric: MetricDef, viewTs?: number): num
   return Math.min(metric.max, base + Math.max(0, viewTs - start));
 }
 
+/** The value that counts: hook stages include the penalties of the half, everything else is as entered. */
+export const adjustedValue = (config: Pick<EventConfig, 'mode' | 'hookPenalty'>, half: Half, metric: MetricDef, viewTs?: number): number =>
+  applyPenalty(metricValue(half, metric, viewTs), hookPenalty(config, half, metric));
+
 export const isTimerRunning = (half: Half, metricId: string) => half.timers[metricId] !== undefined;
 
 export interface ComparedValue {
   /** null = nothing entered yet (or no killer side set), as opposed to an entered 0. */
   value: number | null;
   running: boolean;
+  /** Penalties in this half that concern the metric. Already part of `value`. */
+  penalty: HookPenalty | null;
 }
 
 export interface ComparedMetric {
@@ -84,13 +91,14 @@ export interface ComparedMetric {
  * Both teams' metrics in one game, side by side. Sides swap killer between halves, so each team is
  * credited with every metric in exactly one half. Larger is not "better": this names no winner.
  */
-export function compareGame(config: Pick<EventConfig, 'mode' | 'customMetrics'>, game: Game, viewTs?: number): ComparedMetric[] {
+export function compareGame(config: Pick<EventConfig, 'mode' | 'customMetrics' | 'hookPenalty'>, game: Game, viewTs?: number): ComparedMetric[] {
   return metricsFor(config).map((def) => {
     const valueOf = (side: AB): ComparedValue => {
       const half = game.halves.find((h) => creditedSide(h, def) === side);
       const running = !!half && isTimerRunning(half, def.id);
-      if (!half || (half.values[def.id] === undefined && !running)) return { value: null, running };
-      return { value: metricValue(half, def, viewTs), running };
+      const penalty = half ? hookPenalty(config, half, def) : null;
+      if (!half || (half.values[def.id] === undefined && !running)) return { value: null, running, penalty };
+      return { value: adjustedValue(config, half, def, viewTs), running, penalty };
     };
     const a = valueOf('a');
     const b = valueOf('b');
@@ -98,21 +106,28 @@ export function compareGame(config: Pick<EventConfig, 'mode' | 'customMetrics'>,
     if (a.value !== null && b.value !== null && !a.running && !b.running) {
       // Times are shown in centiseconds; subtract what is shown so the numbers always add up.
       const shown = (v: number) => (def.kind === 'time' ? Math.floor(v / 10) * 10 : v);
-      const d = shown(a.value) - shown(b.value);
+      const d = round2(shown(a.value) - shown(b.value));
       if (d !== 0) diff = { side: d > 0 ? 'a' : 'b', amount: Math.abs(d) };
     }
     return { def, a, b, diff };
   });
 }
 
-/** Sum of each metric credited to a side across all games of a matchup. */
+/** Sum of each metric credited to a side across all games of a matchup, penalties included. */
 export function sideTotals(state: TournamentState, m: Matchup, side: AB, viewTs?: number): Record<string, number> {
   const out: Record<string, number> = {};
   for (const def of metricsFor(state.config)) {
     let sum = 0;
-    for (const g of m.games) for (const h of g.halves) if (creditedSide(h, def) === side) sum += metricValue(h, def, viewTs);
-    out[def.id] = sum;
+    for (const g of m.games) for (const h of g.halves) if (creditedSide(h, def) === side) sum += adjustedValue(state.config, h, def, viewTs);
+    out[def.id] = def.id === HOOK_METRIC_ID ? round2(sum) : sum;
   }
+  return out;
+}
+
+/** Penalties contained in a side's hook stage total of a matchup, or null if there are none. */
+export function sideHookPenalty(state: TournamentState, m: Matchup, side: AB): HookPenalty | null {
+  let out: HookPenalty | null = null;
+  for (const g of m.games) for (const h of g.halves) if (h.killer === side) out = addPenalties(out, hookPenalty(state.config, h, { id: HOOK_METRIC_ID }));
   return out;
 }
 
@@ -156,6 +171,8 @@ export interface StandingRow {
   wins: number;
   losses: number;
   totals: Record<string, number>;
+  /** Penalties contained in the hook stage total; absent = none. */
+  hookPenalty?: HookPenalty;
   rank?: number;
   advances: boolean;
 }
@@ -178,7 +195,9 @@ export function groupStandings(state: TournamentState, groupId: string): Standin
       const row = tid ? rows.get(tid) : undefined;
       if (!row) continue;
       const totals = sideTotals(state, m, side);
-      for (const [k, v] of Object.entries(totals)) row.totals[k] = (row.totals[k] ?? 0) + v;
+      for (const [k, v] of Object.entries(totals)) row.totals[k] = k === HOOK_METRIC_ID ? round2((row.totals[k] ?? 0) + v) : (row.totals[k] ?? 0) + v;
+      const penalty = addPenalties(row.hookPenalty ?? null, sideHookPenalty(state, m, side));
+      if (penalty) row.hookPenalty = penalty;
       if (m.declaredWinner) {
         row.played++;
         if (m.declaredWinner === side) row.wins++;
@@ -208,8 +227,8 @@ export function currentGameHalf(m: Matchup): { game: number; half: 0 | 1; marked
   return { game, half, marked: false };
 }
 
-/** Metrics or timers of a half. The killer side doesn't count: it is usually planned before the game. */
-const hasHalfData = (h: Half) => Object.keys(h.values).length > 0 || Object.keys(h.timers).length > 0;
+/** Metrics, timers or penalties of a half. The killer side doesn't count: it is usually planned before the game. */
+const hasHalfData = (h: Half) => Object.keys(h.values).length > 0 || Object.keys(h.timers).length > 0 || !!h.penalties;
 
 /** Matchups that look in progress: some data entered and no declared winner. */
 export function isInProgress(m: Matchup): boolean {
@@ -217,12 +236,12 @@ export function isInProgress(m: Matchup): boolean {
   return m.games.some((g) => g.halves.some(hasHalfData));
 }
 
-/** Anything recorded from play in one game: metrics, timers or a declared winner. Planned picks and killer sides don't count. */
+/** Anything recorded from play in one game: metrics, timers, penalties or a declared winner. Planned picks and killer sides don't count. */
 export function hasGameData(g: Game): boolean {
   return g.declaredWinner !== null || g.halves.some(hasHalfData);
 }
 
-/** Anything recorded from play: metrics, timers, a live marker or declared winners. Planned picks and killer sides don't count. */
+/** Anything recorded from play: metrics, timers, penalties, a live marker or declared winners. Planned picks and killer sides don't count. */
 export function hasMatchData(m: Matchup): boolean {
   return m.declaredWinner !== null || !!m.live || m.games.some(hasGameData);
 }

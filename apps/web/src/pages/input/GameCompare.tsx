@@ -1,4 +1,4 @@
-import { compareGame, text, type AB, type ComparedMetric, type GameWinner, type Matchup } from '@dto/core';
+import { compareGame, formatPenalty, text, type AB, type ComparedMetric, type GameWinner, type Matchup } from '@dto/core';
 import { useI18n } from '../../i18n';
 import { formatMetric, sideColor, sideName } from '../../lib/format';
 import { useNow, useStream } from '../../lib/streamContext';
@@ -26,7 +26,7 @@ export function GameCompare({ m, game, canEdit }: { m: Matchup; game: number; ca
     </th>
   );
   const cell = ({ def, diff, ...r }: ComparedMetric, side: AB) => {
-    const { value, running } = r[side];
+    const { value, running, penalty } = r[side];
     return (
       <td>
         <div className="compare-cell mono">
@@ -41,6 +41,7 @@ export function GameCompare({ m, game, canEdit }: { m: Matchup; game: number; ca
           {running && <span className="compare-note tag tag-live">{t('input.running')}</span>}
           {diff?.side === side && <span className="compare-note compare-diff">+{formatMetric(def, diff.amount)}</span>}
         </div>
+        {penalty && <div className="penalty-note">{t('ov.penalty', { v: formatPenalty(penalty) })}</div>}
       </td>
     );
   };

@@ -48,6 +48,13 @@ export interface Theme {
   logoUrl?: string;
 }
 
+/** Hook stage penalties for rule violations (1v4 only). */
+export interface HookPenaltyConfig {
+  enabled: boolean;
+  /** Step of the − / + buttons. Staff may still type another amount; changing it keeps penalties already entered. */
+  unit: number;
+}
+
 export interface EventConfig {
   name: I18nText;
   mode: Mode;
@@ -58,6 +65,7 @@ export interface EventConfig {
   maps: MapDef[];
   /** Event rule: the team that picks the killer of a game plays killer in its first half. */
   pickerPlaysKillerFirst: boolean;
+  hookPenalty: HookPenaltyConfig;
   defaultBestOf: number;
   theme: Theme;
   sandbox: boolean;
@@ -117,6 +125,8 @@ export interface Half {
   values: Record<string, number>;
   /** Running stopwatches: metric id → server ts (ms) the timer started. */
   timers: Record<string, number>;
+  /** Hook stage penalty per side that broke a rule, as a positive amount. Not included in `values`; absent = none. */
+  penalties?: Partial<Record<Side, number>>;
 }
 
 export type GameWinner = AB | 'draw' | null;

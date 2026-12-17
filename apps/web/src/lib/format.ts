@@ -105,7 +105,7 @@ export function matchupTitle(state: TournamentState, m: Matchup, lang: Lang, tbd
 
 export function formatMetric(def: MetricDef | undefined, v: number): string {
   if (!def) return String(v);
-  return def.kind === 'time' ? formatMs(v) : String(v);
+  return def.kind === 'time' ? formatMs(v) : String(v).replace('-', '−');
 }
 
 export function metricLabel(state: TournamentState, id: string, lang: Lang): string {

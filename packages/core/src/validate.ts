@@ -1,4 +1,5 @@
 import { metricById } from './metrics';
+import { penaltiesOn } from './penalties';
 import { killerById, mapById, mapsForKiller } from './pools';
 import type { EventInput } from './schema';
 import type { Projector } from './reducer';
@@ -81,6 +82,9 @@ export function validateAgainstState(proj: Projector, ev: EventInput): string | 
       else if (ev.type === 'timer.stop' && h.timers[def.id] === undefined) return 'timer_not_running';
       return null;
     }
+    case 'half.setPenalty':
+      if (!half(ev.payload.ref)) return 'unknown_half';
+      return penaltiesOn(s.config) ? null : 'penalties_off';
     case 'game.setPick': {
       const { matchupId, game, killerId, mapId } = ev.payload;
       const g = s.matchups[matchupId]?.games[game];

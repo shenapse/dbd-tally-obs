@@ -5,8 +5,9 @@
 
 import type { PrivateEventInfo, PrivateMatchupInfo } from './api';
 import { formatMs, metricsFor } from './metrics';
+import { addPenalties, formatPenalty, hookPenalty, round2, type HookPenalty } from './penalties';
 import { gameKillerName, gameMapName } from './pools';
-import { creditedSide, matchupContext, metricValue, otherSide, resolveSlot, seriesScore, text } from './selectors';
+import { adjustedValue, creditedSide, matchupContext, otherSide, resolveSlot, seriesScore, text } from './selectors';
 import type { AB, Game, Lang, Matchup, MetricDef, TournamentState } from './types';
 
 export interface GeneratedText {
@@ -55,6 +56,8 @@ const W = {
     pickedByOnly: 'Killer picked by',
     killerFirst: (t: string) => `${t} plays killer first`,
     map: 'Map',
+    penalty: (p: string) => ` [${p} penalty]`,
+    penaltyShort: (p: string) => `[${p} pen.]`,
     vs: 'vs',
   },
   ja: {
@@ -87,6 +90,8 @@ const W = {
     pickedByOnly: 'キラーを選んだチーム',
     killerFirst: (t: string) => `${t}が先にキラー`,
     map: 'マップ',
+    penalty: (p: string) => `［ペナルティ${p}］`,
+    penaltyShort: (p: string) => `[ペナ${p}]`,
     vs: 'vs',
   },
 } as const;
@@ -98,30 +103,36 @@ function teamName(state: TournamentState, m: Matchup, side: AB, lang: Lang): str
 }
 
 const fmtValue = (def: MetricDef, v: number, lang: Lang) =>
-  def.kind === 'time' ? formatMs(v) : v.toLocaleString(lang === 'ja' ? 'ja-JP' : 'en-US');
+  def.kind === 'time' ? formatMs(v) : v.toLocaleString(lang === 'ja' ? 'ja-JP' : 'en-US').replace('-', '−');
 
-/** Metrics credited to `side` in the given halves, as [def, value] pairs. */
+/** A metric, its value (penalties included) and the penalties in it. */
+type Credit = [MetricDef, number, HookPenalty | null];
+
+/** Metrics credited to `side` in the given halves. */
 function credited(state: TournamentState, m: Matchup, side: AB, halves: { game: number; half: 0 | 1 }[], viewTs?: number) {
-  const out: [MetricDef, number][] = [];
+  const out: Credit[] = [];
   for (const def of metricsFor(state.config)) {
     let sum = 0;
     let any = false;
+    let penalty: HookPenalty | null = null;
     for (const { game, half } of halves) {
       const h = m.games[game]?.halves[half];
       if (h && creditedSide(h, def) === side) {
-        sum += metricValue(h, def, viewTs);
+        sum += adjustedValue(state.config, h, def, viewTs);
+        penalty = addPenalties(penalty, hookPenalty(state.config, h, def));
         any = true;
       }
     }
-    if (any) out.push([def, sum]);
+    if (any) out.push([def, penalty ? round2(sum) : sum, penalty]);
   }
   return out;
 }
 
-const detail = (pairs: [MetricDef, number][], lang: Lang) =>
-  pairs.map(([d, v]) => `${text(d.label, lang)}${W[lang].sep}${fmtValue(d, v, lang)}`).join(W[lang].join);
-const compactValues = (pairs: [MetricDef, number][], lang: Lang) => pairs.map(([d, v]) => fmtValue(d, v, lang)).join('/');
-const compactHeader = (pairs: [MetricDef, number][], lang: Lang) => pairs.map(([d]) => text(d.label, lang)).join('/');
+const detail = (pairs: Credit[], lang: Lang) =>
+  pairs.map(([d, v, p]) => `${text(d.label, lang)}${W[lang].sep}${fmtValue(d, v, lang)}${p ? W[lang].penalty(formatPenalty(p)) : ''}`).join(W[lang].join);
+const compactValues = (pairs: Credit[], lang: Lang) =>
+  pairs.map(([d, v, p]) => fmtValue(d, v, lang) + (p ? W[lang].penaltyShort(formatPenalty(p)) : '')).join('/');
+const compactHeader = (pairs: Credit[], lang: Lang) => pairs.map(([d]) => text(d.label, lang)).join('/');
 
 /** Which team picked the killer (and which killer), with a trailing bar; '' if not set. */
 function pickerPart(state: TournamentState, m: Matchup, g: Game, lang: Lang): string {

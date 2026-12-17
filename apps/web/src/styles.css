@@ -224,6 +224,7 @@ td.winner { color: var(--win); font-weight: 700; }
 .compare-value.running { color: #fca5a5; }
 .compare-note { grid-column: 3; justify-self: start; white-space: nowrap; }
 .compare-diff { color: var(--muted); font-weight: 600; }
+.penalty-note { font-size: 0.8rem; font-weight: 600; color: #fcd34d; }
 .compare-hint { margin: 0; text-align: center; }
 .compare-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4rem 0.6rem; }
 .compare-actions button { overflow-wrap: anywhere; }
@@ -253,6 +254,23 @@ td.winner { color: var(--win); font-weight: 700; }
 .pad-btn.wide { font-size: 1.2rem; min-height: 3.5rem; }
 .pad-btn.start { background: #0c3a2a; border-color: #16a34a; }
 .pad-btn.stop { background: #7f1d1d; border-color: var(--danger); }
+/* Penalties: one amber row under both teams, away from the counters and without their green/red buttons. */
+.penalty-row { margin-top: 1.1rem; padding: 0.45rem 0.75rem; border: 1px dashed #a16207; border-radius: 8px; background: #1d1608; display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 1.1rem; }
+.penalty-title { font-weight: 700; color: #fcd34d; }
+.penalty-title::before { content: '⚠' / ''; margin-right: 0.4rem; }
+.penalty-change { margin-left: auto; }
+.penalty-form { border-style: solid; padding: 0.75rem; display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+.penalty-form .penalty-title, .penalty-foot { grid-column: 1 / -1; }
+.penalty-side { display: flex; flex-direction: column; gap: 0.35rem; min-width: 0; }
+.penalty-team { font-weight: 600; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: center; gap: 0.15rem 0.4rem; }
+.penalty-team .role { white-space: nowrap; }
+.penalty-side .penalty-stepper { margin-top: auto; }
+.penalty-stepper { display: flex; gap: 0.3rem; max-width: 15rem; }
+.penalty-stepper button { flex: 0 0 3rem; font-size: 1.2rem; font-weight: 700; padding: 0; min-height: 2.75rem; }
+.penalty-stepper input { flex: 1; width: auto; min-width: 0; text-align: center; font-size: 1.2rem; font-weight: 700; }
+.penalty-stepper input[aria-invalid='true'] { border-color: var(--danger); }
+.penalty-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem 1rem; }
+.pad-note { font-size: 0.85rem; font-weight: 600; color: #fcd34d; text-align: center; }
 .pad-value { font-size: 2.4rem; font-weight: 800; min-width: 3rem; text-align: center; }
 .pad-value.time { font-size: 2rem; flex: 1; }
 .pad-value.running { color: #fca5a5; }
