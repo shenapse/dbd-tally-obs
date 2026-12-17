@@ -3,7 +3,7 @@ import type { EventConfig, MetricDef, Mode } from './types';
 export const BUILTIN_METRICS: Record<Mode, MetricDef[]> = {
   '1v4': [
     { id: 'gens', label: { primary: 'Gens', en: 'Gens', ja: '発電機' }, kind: 'count', side: 'survivor', min: 0, max: 5, builtin: true },
-    { id: 'hookStages', label: { primary: 'Hook stages', en: 'Hook stages', ja: 'フック段階' }, kind: 'count', side: 'killer', min: 0, max: 12, builtin: true },
+    { id: 'hookStages', label: { primary: 'Hook stages', en: 'Hook stages', ja: 'フックステージ' }, kind: 'count', side: 'killer', min: 0, max: 12, builtin: true },
     { id: 'freshHooks', label: { primary: 'Fresh hooks', en: 'Fresh hooks', ja: '初吊り' }, kind: 'count', side: 'killer', min: 0, max: 4, builtin: true },
   ],
   '1v1': [
