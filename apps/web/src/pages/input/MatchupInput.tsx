@@ -4,7 +4,7 @@ import { useI18n } from '../../i18n';
 import { sideColor, sideName } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
 import { GamePicks } from '../../components/GamePicks';
-import { SeriesScore } from '../../components/MatchupBits';
+import { DeclareMatchupWinner, SeriesScore } from '../../components/MatchupBits';
 import { onTabListKeyDown } from '../../components/common';
 import { MatchupTextsPanel } from '../../components/Texts';
 import { HalfPanel } from './HalfPanel';
@@ -85,6 +85,7 @@ export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
           )}
         </div>
         {canEdit && <p className="hint">{t('live.hint')}</p>}
+        <DeclareMatchupWinner m={m} disabled={!canEdit} />
         {!canEdit && <p className="notice warn">{t('input.readOnly')}</p>}
       </section>
 

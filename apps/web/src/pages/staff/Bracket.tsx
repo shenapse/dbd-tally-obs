@@ -18,7 +18,7 @@ import { chunk, sideColor, sideName } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
 import { useToast } from '../../lib/toast';
 import { Empty, Field, Swatch } from '../../components/common';
-import { DeclareMatchupWinner } from '../../components/MatchupBits';
+import { OpenInInput } from '../../components/MatchupBits';
 import { StagePicker, stagesOf } from '../../components/StagePicker';
 
 const BRACKET_KINDS = ['single_elim', 'double_elim', 'custom'] as const;
@@ -237,7 +237,7 @@ function BracketCard({ m }: { m: Matchup }) {
           </select>
         </div>
       ))}
-      <DeclareMatchupWinner m={m} compact />
+      <OpenInInput m={m} />
     </div>
   );
 }

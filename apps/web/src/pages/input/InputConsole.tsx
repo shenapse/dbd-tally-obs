@@ -8,7 +8,8 @@ import { Empty } from '../../components/common';
 import { SeriesScore } from '../../components/MatchupBits';
 import { MatchupInput } from './MatchupInput';
 
-const SEL_KEY = 'dto.input.selected';
+/** sessionStorage key of the selected matchup; also set by "Open in input" links. */
+export const SEL_KEY = 'dto.input.selected';
 
 /** Claim helpers shared by the list and the matchup view. */
 export function useClaims() {

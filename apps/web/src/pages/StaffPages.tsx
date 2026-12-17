@@ -3,7 +3,8 @@ import { useI18n, type MessageKey } from '../i18n';
 import { EventPage } from '../components/EventPage';
 import { panelId, tabId, Tabs } from '../components/common';
 import { TextsTab } from '../components/Texts';
-import { InputConsole } from './input/InputConsole';
+import { OpenInputContext } from '../lib/openInput';
+import { InputConsole, SEL_KEY } from './input/InputConsole';
 import { Bracket } from './staff/Bracket';
 import { EventSettings } from './staff/EventSettings';
 import { Groups } from './staff/Groups';
@@ -43,14 +44,18 @@ function TabbedStaff({ tabs, storageKey }: { tabs: TabId[]; storageKey: string }
     setTab(k);
     sessionStorage.setItem(storageKey, k);
   };
+  const openInput = (matchupId: string) => {
+    sessionStorage.setItem(SEL_KEY, matchupId);
+    choose('input');
+  };
   const View = VIEWS[tab];
   return (
-    <>
+    <OpenInputContext.Provider value={openInput}>
       <Tabs tabs={tabs.map((id) => ({ id, label: t(`tab.${id}` as MessageKey) }))} active={tab} onChange={choose} label={t('a11y.sections')} />
       <main className="content" id={panelId('main')} role="tabpanel" aria-labelledby={tabId('main', tab)}>
         <View />
       </main>
-    </>
+    </OpenInputContext.Provider>
   );
 }
 
