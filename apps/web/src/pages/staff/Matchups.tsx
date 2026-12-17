@@ -4,6 +4,7 @@ import { useI18n } from '../../i18n';
 import { cleanI18n, shortMatchupLabel, sideName } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
 import { Empty, Field, I18nTextField } from '../../components/common';
+import { FirstKiller, PickerRuleNotice } from '../../components/FirstKiller';
 import { GamePicks } from '../../components/GamePicks';
 import { OpenInInput, SeriesScore } from '../../components/MatchupBits';
 import { StagePicker } from '../../components/StagePicker';
@@ -108,7 +109,6 @@ export function MatchupForm({ initial, onDone }: { initial: MatchupConfig; onDon
   const groups = groupsOfStage(s.state, m.stageId);
   // Picks belong to saved games, so they appear once the matchup exists.
   const saved = s.state.matchups[initial.id];
-  const hasPools = s.state.config.killers.length > 0 || s.state.config.maps.length > 0;
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
@@ -164,14 +164,18 @@ export function MatchupForm({ initial, onDone }: { initial: MatchupConfig; onDon
         <SlotEditor label={t('matchups.slotA')} slot={m.slotA} selfId={m.id} onChange={(slotA) => setM({ ...m, slotA })} />
         <SlotEditor label={t('matchups.slotB')} slot={m.slotB} selfId={m.id} onChange={(slotB) => setM({ ...m, slotB })} />
       </div>
-      {saved && hasPools && (
+      {saved && (
         <fieldset className="i18n-field">
           <legend>{t('matchups.picks')}</legend>
           <div className="stack">
             {saved.games.map((_, i) => (
-              <div key={i} className="row wrap" role="group" aria-label={t('input.game', { n: i + 1 })}>
-                <strong className="self-end">{t('input.game', { n: i + 1 })}</strong>
-                <GamePicks m={saved} game={i} />
+              <div key={i} role="group" aria-label={t('input.game', { n: i + 1 })}>
+                <div className="row wrap">
+                  <strong className="self-end">{t('input.game', { n: i + 1 })}</strong>
+                  <GamePicks m={saved} game={i} />
+                  <FirstKiller m={saved} game={i} />
+                </div>
+                <PickerRuleNotice m={saved} game={i} />
               </div>
             ))}
           </div>

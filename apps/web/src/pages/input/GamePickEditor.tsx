@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { gameKillerName, gameMapName, hasGameData, picksAfter, resolvePickChange, type GamePickChange, type Matchup } from '@dto/core';
+import { firstKillerAfter, gameKillerName, gameMapName, hasGameData, picksAfter, resolvePickChange, type AB, type GamePickChange, type Matchup } from '@dto/core';
 import { useI18n } from '../../i18n';
 import { PickSelects, usedPicks } from '../../components/GamePicks';
 import { useStream } from '../../lib/streamContext';
+import { useSideLabel } from '../../lib/useSideLabel';
 
 /**
- * Killer and map of the game being entered. They are normally set before the match, so set picks are
- * shown as text behind a "Change" button. Changes are a draft until saved, and killer and map are
+ * Killer, map and picking team of the game being entered. They are normally set before the match, so set picks are
+ * shown as text behind a "Change" button. Changes are a draft until saved, and all are
  * saved in one entry: viewers never see a half-made change, and one undo takes it back.
  */
 export function GamePickEditor({ m, game, canEdit }: { m: Matchup; game: number; canEdit: boolean }) {
   const { t, lang } = useI18n();
   const s = useStream();
+  const sideLabel = useSideLabel(m);
   const [editing, setEditing] = useState(false);
   /** Only what was chosen here, so that changes other staff save meanwhile are not reverted. */
   const [chosen, setChosen] = useState<GamePickChange>({});
@@ -29,10 +31,11 @@ export function GamePickEditor({ m, game, canEdit }: { m: Matchup; game: number;
   const { config } = s.state;
   const g = m.games[game]!;
   const used = usedPicks(config, g);
-  if (!used.killer && !used.map) return <p className="hint">{t('input.noPools')}</p>;
+  if (!used.killer && !used.map && !used.pickedBy) return <p className="hint">{t('input.noPools')}</p>;
 
   const killer = gameKillerName(g, lang);
   const map = gameMapName(g, lang);
+  const side = (x: AB | null) => (x ? sideLabel(x) : '');
   const blank = (used.killer && !killer) || (used.map && !map);
   const touched = Object.keys(chosen).length > 0;
 
@@ -49,6 +52,11 @@ export function GamePickEditor({ m, game, canEdit }: { m: Matchup; game: number;
             <span className="muted">{t('input.map')}</span> <strong>{map || '—'}</strong>
           </span>
         )}
+        {used.pickedBy && (
+          <span>
+            <span className="muted">{t('input.pickedBy')}</span> <strong>{side(g.pickedBy) || '—'}</strong>
+          </span>
+        )}
         {canEdit && (
           <button ref={changeRef} type="button" className="btn-sm" aria-label={t('input.changePicksOf', { n: game + 1 })} onClick={() => setEditing(true)}>
             {t('input.changePicks')}
@@ -59,10 +67,15 @@ export function GamePickEditor({ m, game, canEdit }: { m: Matchup; game: number;
 
   const change = resolvePickChange(config, g, chosen);
   const after = picksAfter(config, g, change);
+  const first = g.halves[0].killer;
+  const firstAfter = firstKillerAfter(config, g, change);
   const dirty = Object.keys(change).length > 0;
   const diffs = [
     ...(change.killerId !== undefined ? [{ label: t('input.killerPick'), from: killer, to: gameKillerName(after, lang) }] : []),
     ...(change.mapId !== undefined ? [{ label: t('input.map'), from: map, to: gameMapName(after, lang) }] : []),
+    ...(change.pickedBy !== undefined ? [{ label: t('input.pickedBy'), from: side(g.pickedBy), to: side(after.pickedBy) }] : []),
+    // Under the event rule the sides follow the picking team.
+    ...(firstAfter !== first ? [{ label: t('matchups.firstKiller'), from: side(first), to: side(firstAfter) }] : []),
   ];
   const mapLost = change.mapId === null && chosen.mapId !== null;
 
@@ -82,11 +95,13 @@ export function GamePickEditor({ m, game, canEdit }: { m: Matchup; game: number;
     <div className="stack picks-form" role="group" aria-label={t('input.changePicksOf', { n: game + 1 })}>
       <div className="row wrap">
         <PickSelects
+          m={m}
           picks={after}
           disabled={saving}
           autoFocus={editing}
           onKiller={(killerId) => setChosen((c) => ({ ...c, killerId }))}
           onMap={(mapId) => setChosen((c) => ({ ...c, mapId }))}
+          onPickedBy={(pickedBy) => setChosen((c) => ({ ...c, pickedBy }))}
         />
         <button type="button" className="btn-primary" disabled={!dirty || saving} onClick={() => void save()}>
           {t('common.save')}

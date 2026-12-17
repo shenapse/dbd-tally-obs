@@ -8,6 +8,7 @@ import { onTabListKeyDown } from '../../components/common';
 import { MatchupTextsPanel } from '../../components/Texts';
 import { GameCompare } from './GameCompare';
 import { GamePickEditor } from './GamePickEditor';
+import { PickerRuleNotice } from '../../components/FirstKiller';
 import { HalfPanel } from './HalfPanel';
 import { History } from './History';
 import { ClaimBadge, ClaimControls, type Claims } from './InputConsole';
@@ -116,6 +117,7 @@ export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
             <GamePickEditor key={gi} m={m} game={gi} canEdit={canEdit} />
             <GameCompare m={m} game={gi} canEdit={canEdit} />
           </section>
+          <PickerRuleNotice m={m} game={gi} />
           <div className="halves">
             {([0, 1] as const).map((h) => (
               <HalfPanel key={`${gi}-${h}`} m={m} game={gi} half={h} canEdit={canEdit} active={activeHalf === h} onFocus={() => setActiveHalf(h)} />

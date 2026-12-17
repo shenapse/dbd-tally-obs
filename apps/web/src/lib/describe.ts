@@ -60,10 +60,11 @@ export function describeEntry(e: LogEntry, state: TournamentState, proj: Project
     case 'game.setMap':
       return T('desc.game.setMap', { game: e.payload.game + 1, map: e.payload.map || '—' });
     case 'game.setPick': {
-      const { game, killerId, mapId } = e.payload;
+      const { matchupId, game, killerId, mapId, pickedBy } = e.payload;
       const parts: string[] = [];
       if (killerId !== undefined) parts.push(`${T('input.killerPick')} = ${killerId ? poolName('killers', killerId, state, proj, lang) : '—'}`);
       if (mapId !== undefined) parts.push(`${T('input.map')} = ${mapId ? poolName('maps', mapId, state, proj, lang) : '—'}`);
+      if (pickedBy !== undefined) parts.push(`${T('input.pickedBy')} = ${ab(state.matchups[matchupId], pickedBy)}`);
       return T('desc.game.setPick', { game: game + 1, picks: parts.join(', ') });
     }
     case 'game.declareWinner':

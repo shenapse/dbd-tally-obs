@@ -5,7 +5,9 @@ import {
   isTimerRunning,
   metricsFor,
   metricValue,
+  otherSide,
   parseMs,
+  ruleFirstKiller,
   text,
   type AB,
   type Half,
@@ -17,6 +19,7 @@ import { useI18n } from '../../i18n';
 import { sideColor, sideName } from '../../lib/format';
 import { useNow, useStream } from '../../lib/streamContext';
 import { useToast } from '../../lib/toast';
+import { useConfirmFirstKiller } from '../../lib/useConfirmFirstKiller';
 import { setLiveEvent, withLive } from './live';
 
 interface Props {
@@ -31,12 +34,18 @@ interface Props {
 export function HalfPanel({ m, game, half, canEdit, active, onFocus }: Props) {
   const { t, lang } = useI18n();
   const s = useStream();
-  const h = m.games[game]!.halves[half];
+  const g = m.games[game]!;
+  const h = g.halves[half];
+  const confirmFirst = useConfirmFirstKiller(m);
   const ref: HalfRef = { matchupId: m.id, game, half };
   const metrics = metricsFor(s.state.config);
-  const setKiller = (killer: AB | null) => {
+  const chooseKiller = (side: AB) => {
+    // Clicking the chosen side clears it, except under the picker rule: there it was filled in, not clicked.
+    if (h.killer === side && ruleFirstKiller(s.state.config, g)) return;
+    const killer = h.killer === side ? null : side;
+    if (killer && !confirmFirst(g, half === 0 ? killer : otherSide(killer))) return;
     const ev = { type: 'half.setKiller', payload: { ref, killer } } as const;
-    return s.append(killer ? withLive(s.state, ref, [ev]) : [ev]);
+    void s.append(killer ? withLive(s.state, ref, [ev]) : [ev]);
   };
   const isLive = !!m.live && m.live.game === game && m.live.half === half;
   const toggleLive = () => s.append([setLiveEvent(m.id, isLive ? null : { game, half })]);
@@ -67,7 +76,7 @@ export function HalfPanel({ m, game, half, canEdit, active, onFocus }: Props) {
                 disabled={!canEdit}
                 className={h.killer === side ? 'on' : ''}
                 aria-pressed={h.killer === side}
-                onClick={() => setKiller(h.killer === side ? null : side)}
+                onClick={() => chooseKiller(side)}
               >
                 {sideName(s.state, m, side, lang, side.toUpperCase())}
               </button>

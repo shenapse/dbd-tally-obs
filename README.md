@@ -66,6 +66,7 @@ Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an e
 | Matchup | Two slots, best-of-N **games**. The context label ("Group A", "Semi-final") says where it belongs |
 | Game | Two **halves**; the sides swap killer between them |
 | Killer / map pool | Optional lists in organizer → Killers & maps. A killer allows any map, or only the maps ticked for it. Maps are boxed by realm, outlined in its theme color (`REALM_COLORS` in `packages/core/src/vocab.ts`). Names (EN/JA) and realms come from [dbd-assets](https://github.com/shenapse/dbd-assets). The server rejects picks outside the pools or their allowed combinations |
+| Killer side | Which team plays killer in the first half, set per game under Matchups and changeable in the input console. With the rule in organizer → Killers & maps on, it follows the team set as picking the killer, and changing the order asks for confirmation |
 | Half | Metrics credited to the killer or survivor side. 1v4: gens / hook stages / fresh hooks. 1v1: chase time. Organizers can add custom metrics |
 | Slot | A fixed team, or the winner/loser of another matchup (auto-filled from staff declarations; operators can override) |
 
