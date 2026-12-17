@@ -36,6 +36,20 @@ export function seriesScore(m: Matchup): { a: number; b: number; draws: number; 
   return { a, b, draws, declared: a + b + draws };
 }
 
+/** The declared games settle the series: the lead is out of reach, or every game is declared. Names no winner. */
+export function isSeriesSettled(m: Matchup): boolean {
+  const { a, b, declared } = seriesScore(m);
+  const remaining = m.games.length - declared;
+  return remaining === 0 || Math.abs(a - b) > remaining;
+}
+
+/** The declared matchup winner has fewer declared game wins than the other side (e.g. a forfeit, or a misclick). */
+export function winnerTrailsSeries(m: Matchup): boolean {
+  if (!m.declaredWinner) return false;
+  const sc = seriesScore(m);
+  return sc[m.declaredWinner] < sc[otherSide(m.declaredWinner)];
+}
+
 /** Which matchup side is credited with a metric in a half. */
 export function creditedSide(half: Half, metric: MetricDef): AB | null {
   if (!half.killer) return null;
@@ -159,4 +173,32 @@ export function currentGameHalf(m: Matchup): { game: number; half: 0 | 1; marked
 export function isInProgress(m: Matchup): boolean {
   if (m.declaredWinner) return false;
   return m.games.some((g) => g.halves.some((h) => h.killer !== null || Object.keys(h.values).length > 0));
+}
+
+/** Anything recorded from play: killer sides, metrics, timers, a live marker or declared winners. Planned picks don't count. */
+export function hasMatchData(m: Matchup): boolean {
+  return (
+    m.declaredWinner !== null ||
+    !!m.live ||
+    m.games.some(
+      (g) =>
+        g.declaredWinner !== null ||
+        g.halves.some((h) => h.killer !== null || Object.keys(h.values).length > 0 || Object.keys(h.timers).length > 0),
+    )
+  );
+}
+
+/**
+ * Matchups with recorded data whose known teams differ between two states, e.g. before and after
+ * changing the winner of a matchup that feeds them. Filling a TBD slot is not a change.
+ */
+export function retargetedMatchups(before: TournamentState, after: TournamentState): Matchup[] {
+  return sortedMatchups(before).filter((m) => {
+    const next = after.matchups[m.id];
+    if (!next || !hasMatchData(m)) return false;
+    return (['a', 'b'] as const).some((side) => {
+      const was = resolveSlot(before, m, side);
+      return was !== null && was !== resolveSlot(after, next, side);
+    });
+  });
 }
