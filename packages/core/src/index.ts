@@ -1,6 +1,7 @@
 export * from './types';
 export * from './schema';
 export * from './metrics';
+export * from './vocab';
 export * from './reducer';
 export * from './permissions';
 export * from './validate';

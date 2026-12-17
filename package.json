@@ -11,6 +11,7 @@
     "build": "npm -w @dto/web run build",
     "test": "npm -w @dto/core run test && npm -w @dto/worker run test",
     "typecheck": "npm -w @dto/core run typecheck && npm -w @dto/worker run typecheck && npm -w @dto/web run typecheck",
+    "sync:vocab": "node scripts/sync-vocab.mjs",
     "deploy": "npm -w @dto/web run deploy"
   }
 }

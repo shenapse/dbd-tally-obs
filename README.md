@@ -25,6 +25,7 @@ cp apps/worker/.dev.vars.example apps/worker/.dev.vars   # ADMIN_KEY for local d
 npm run dev        # Vite + Cloudflare plugin: SPA and API on one local Worker
 npm test           # core + worker tests
 npm run typecheck
+npm run sync:vocab # refresh killer/map names from shenapse/dbd-assets, then commit packages/core/src/vocab.json
 ```
 
 Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an event. The D1 registry table creates itself on first use, so local dev needs no migration step. Creating an event gives you the organizer link. From the organizer page you create the other links: operator, inputter, caster (each caster link also gets an OBS overlay URL), and API.
