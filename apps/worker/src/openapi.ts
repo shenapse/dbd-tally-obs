@@ -312,7 +312,7 @@ export function openApiDocument(): Json {
           description:
             'The state reduced from the visible log (TypeScript type `TournamentState` in packages/core/src/types.ts). ' +
             'The tool never decides winners: `declaredWinner` fields and `results` are staff declarations.',
-          required: ['config', 'teams', 'stages', 'groups', 'matchups', 'results', 'cursor', 'cursorTs'],
+          required: ['config', 'audienceFormats', 'teams', 'stages', 'groups', 'matchups', 'results', 'cursor', 'cursorTs'],
           properties: {
             config: {
               type: 'object',
@@ -320,6 +320,13 @@ export function openApiDocument(): Json {
                 'Event config: `name` (I18nText), `mode` (`1v4`|`1v1`), `customMetrics`, `killers` ({id, name, mapIds?}[]; no `mapIds` = any map), ' +
                 '`maps` ({id, name}[]), `pickerPlaysKillerFirst` (rule: the team that picks the killer plays it in the first half), ' +
                 '`hookPenalty` ({enabled, unit}; optional rule-violation penalties, 1v4 only), `defaultBestOf`, `theme`, `sandbox` (rehearsal copy).',
+            },
+            audienceFormats: {
+              type: ['array', 'null'],
+              items: { type: 'object' },
+              description:
+                'Stream-audience text formats set with `texts.set` (null = built-in defaults): `{id, name, level: matchup|game|half, en?, ja?}`, ' +
+                'each language `{full, short?, statItem, statSep, shortStatItem?, shortStatSep?, playerSep, gameItem, gameSep}` (templates with `{placeholders}` and `[[optional parts]]`).',
             },
             teams: {
               type: 'object',
