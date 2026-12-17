@@ -44,11 +44,17 @@ Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an e
 ## Texts, PNGs and private notes
 
 - **Generated texts** (EN/JA, by audience rather than platform):
-  - *Participants*: a match call with teams, game/half, which team plays killer first, killer and map picks, start time and lobby details, plus an organizer-defined footer (rules, check-in instructions).
-  - *Stream audience*: half, game and matchup results (with the team that picked the killer, if set), each in a full and a compact form, with a character counter and an optional length limit.
+  - *Participants*: by default a match call with teams, game/half, which team plays killer first, killer and map picks, start time and lobby details, plus an organizer-defined footer (rules, check-in instructions).
+  - *Stream audience*: by default half, game and matchup results (with the team that picked the killer, if set), with a character counter and an optional length limit.
   - Results only ever name winners that staff declared.
   - On the caster page, audience texts come from the caster's delayed state, so posting them never spoils the stream.
-- **Private notes**: start times, lobby details and the participant footer are stored outside the event log. They are visible to staff only and never sent to caster or API links, overlays or the public API.
+- **Text formats** (organizer/operator → Texts → Text formats): every text's exact wording is a template, so staff can copy it without fixing anything by hand. Each audience has a list of named texts (add, reorder, delete, reset to the built-in ones); each text needs a matchup, a game or a half, has an EN and a JA template (a missing one falls back to the other) and an optional short template used over the length limit. The editor inserts placeholders at the cursor, flags unknown ones and previews the result for the picked matchup.
+  - `{teamA}` is replaced by its value; everything else (words, separators, line breaks) is copied as written. Numbers are plain (`{game}` = 2), so `Game {game}` and `第{game}試合` are both up to you.
+  - `[[ … ]]` is an optional part, left out whole if any placeholder directly inside it is empty (e.g. `[[Map: {map}\n]]`); parts nest. `{if…}` flags print nothing and only keep or drop their part (`[[{ifDraw}Draw]][[{gameWinner} wins]]`). `{{` and `}}` are literal braces.
+  - Lists have per-text settings: how one stat is written (`{label}: {value}[[ [{penalty} penalty]]]`) and the separator between stats (also for the short template), one line of `{games}` and the separator between lines, and the separator between players in `{rosterA}`/`{rosterB}`.
+  - Placeholders: matchup `event context teamA teamB shortA shortB scoreA scoreB bestOf matchupWinner rosterA rosterB games` and flags `ifNoMatchupWinner ifNoGame ifNoHalf`; game `game killer map pickedBy killerFirst killerSecond gameWinner statsA statsB A.<metric> B.<metric>` and flags `ifDraw ifNoWinner ifNoKiller`; half `half killerTeam survivorTeam killerStats survivorStats K.<metric> S.<metric>`; participants only `startTime lobby note footer`.
+  - Audience formats are part of the event log (`texts.set`), so casters get them (after their delay). Participant formats are private notes (`participantFormats`), as they may hold staff-only text.
+- **Private notes**: start times, lobby details, the participant footer and participant text formats are stored outside the event log. They are visible to staff only and never sent to caster or API links, overlays or the public API.
 - **PNG export**: casters can save the current scene as a 1920×1080 PNG, with a transparent or solid background.
 - **Overlay layout**: each caster link positions and scales the scoreboard (anchor, offsets, scale).
 
