@@ -130,24 +130,26 @@ export function LinksManager() {
                   <td>{t(`role.${l.role}`)}</td>
                   <td>{hasDelay(l.role) ? `${l.delayMs / 1000}s` : ''}</td>
                   <td>{fmtDateTime(l.createdAt, lang)}</td>
-                  <td className="row">
-                    {l.revoked ? (
-                      <>
-                        <span className="tag tag-danger">{t('links.revoked')}</span>
-                        <button className="btn-sm" onClick={() => reissue(l)} title={t('links.revokedHint')}>
-                          {t('links.reissueRevoked')}
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button className="btn-sm" onClick={() => reissue(l)} disabled={l.id === s.me?.linkId}>
-                          {t('links.reissue')}
-                        </button>
-                        <button className="btn-sm btn-danger" onClick={() => revoke(l)} disabled={l.id === s.me?.linkId}>
-                          {t('links.revoke')}
-                        </button>
-                      </>
-                    )}
+                  <td>
+                    <div className="row">
+                      {l.revoked ? (
+                        <>
+                          <span className="tag tag-danger">{t('links.revoked')}</span>
+                          <button className="btn-sm" onClick={() => reissue(l)} title={t('links.revokedHint')}>
+                            {t('links.reissueRevoked')}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button className="btn-sm" onClick={() => reissue(l)} disabled={l.id === s.me?.linkId}>
+                            {t('links.reissue')}
+                          </button>
+                          <button className="btn-sm btn-danger" onClick={() => revoke(l)} disabled={l.id === s.me?.linkId}>
+                            {t('links.revoke')}
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
