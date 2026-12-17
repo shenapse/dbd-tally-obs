@@ -121,7 +121,6 @@ export function Pools() {
                           <div className="combo-maps">
                             {open ? (
                               <button type="button" className={`map-toggle ${k.mapIds ? '' : 'on'}`} aria-pressed={!k.mapIds} onClick={() => anyMap(k.id)}>
-                                {!k.mapIds && <span aria-hidden="true">✓ </span>}
                                 {t('pools.anyMap')}
                               </button>
                             ) : !k.mapIds ? (

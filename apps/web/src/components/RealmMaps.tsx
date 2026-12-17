@@ -17,7 +17,6 @@ export function RealmPicker({ maps, isOn, onToggle }: { maps: readonly MapDef[];
                 const on = isOn(m.id);
                 return (
                   <button key={m.id} type="button" className={`map-toggle ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => onToggle(m.id)}>
-                    {on && <span aria-hidden="true">✓ </span>}
                     {text(m.name, lang)}
                   </button>
                 );
