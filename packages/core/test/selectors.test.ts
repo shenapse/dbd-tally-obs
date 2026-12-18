@@ -10,6 +10,7 @@ import {
   isInProgress,
   isSeriesSettled,
   isTimerRunning,
+  matchNumber,
   matchupContext,
   metricById,
   metricValue,
@@ -21,6 +22,7 @@ import {
   sideTotals,
   sortedMatchups,
   sortedStages,
+  suggestedGameHalf,
   text,
   winnerTrailsSeries,
   type EventInput,
@@ -375,6 +377,60 @@ describe('compareGame', () => {
       compareGame({ ...DEFAULT_CONFIG, mode: '1v1' }, chaseGame(half('b', { chaseTimeMs: a }), half('a', { chaseTimeMs: b })))[0]!.diff;
     expect(diff(10_005, 9_999)).toEqual({ side: 'a', amount: 10 });
     expect(diff(10_001, 10_009)).toBeNull();
+  });
+});
+
+describe('suggestedGameHalf', () => {
+  const base: EventInput[] = [team('t1'), team('t2'), stage('s'), matchup('m', 's', tslot('t1'), tslot('t2'))];
+  const at = (...evs: EventInput[]) => suggestedGameHalf(state([...base, ...evs]).matchups.m!);
+  const gameWin = (game: number): EventInput => ({ type: 'game.declareWinner', payload: { matchupId: 'm', game, winner: 'a' } });
+  const inc = (game: number, half: 0 | 1): EventInput => ({ type: 'metric.inc', payload: { ref: ref('m', game, half), metric: 'gens', delta: 1 } });
+
+  it('not started: set 1, half 1, even with planned killer sides', () => {
+    expect(at()).toEqual({ game: 0, half: 0, reason: 'notStarted' });
+    expect(at({ type: 'half.setKiller', payload: { ref: ref('m'), killer: 'a' } })).toEqual({ game: 0, half: 0, reason: 'notStarted' });
+  });
+  it('first set without a winner, half 2 once it has data', () => {
+    expect(at(inc(0, 0))).toEqual({ game: 0, half: 0, reason: 'firstOpen' });
+    expect(at(inc(0, 0), inc(0, 1))).toEqual({ game: 0, half: 1, reason: 'firstOpen' });
+    expect(at(inc(0, 1), gameWin(0))).toEqual({ game: 1, half: 0, reason: 'firstOpen' });
+  });
+  it('last set once every set has a winner', () => {
+    expect(at(gameWin(0), gameWin(1), gameWin(2))).toEqual({ game: 2, half: 0, reason: 'allDecided' });
+  });
+  it('the on-air marker wins', () => {
+    expect(at(gameWin(0), { type: 'matchup.setLive', payload: { matchupId: 'm', live: { game: 0, half: 1 } } })).toEqual({
+      game: 0,
+      half: 1,
+      reason: 'onAir',
+    });
+  });
+});
+
+describe('matchNumber', () => {
+  const g = (id: string): EventInput => ({ type: 'group.upsert', payload: { id, stageId: 's', label: { primary: id }, order: 0, teamIds: [] } });
+  const s = state([
+    stage('s'),
+    g('ga'),
+    g('gb'),
+    // round robin: order counts across the group
+    ...[0, 1, 2, 3, 4, 5].map((o) => matchup(`a${o}`, 's', tslot(null), tslot(null), { groupId: 'ga', round: Math.floor(o / 2), order: o })),
+    matchup('b0', 's', tslot(null), tslot(null), { groupId: 'gb', round: 1, order: 9 }),
+    // bracket: explicit context keeps order + 1 (gaps from byes stay, matching bracket labels)
+    matchup('sf', 's', tslot(null), tslot(null), { round: 1, order: 2, context: { primary: 'Semi-final' } }),
+    matchup('free', 's', tslot(null), tslot(null), { order: 4 }),
+    matchup('bare', 's', tslot(null), tslot(null)),
+  ]);
+  const n = (id: string) => matchNumber(s, s.matchups[id]!);
+
+  it('numbers round-robin matchups within their round and group', () => {
+    expect(['a0', 'a1', 'a2', 'a3', 'a4', 'a5'].map(n)).toEqual([1, 2, 1, 2, 1, 2]);
+    expect(n('b0')).toBe(1);
+  });
+  it('uses order + 1 otherwise, undefined without either', () => {
+    expect(n('sf')).toBe(3);
+    expect(n('free')).toBe(5);
+    expect(n('bare')).toBeUndefined();
   });
 });
 

@@ -227,6 +227,41 @@ export function currentGameHalf(m: Matchup): { game: number; half: 0 | 1; marked
   return { game, half, marked: false };
 }
 
+/** Why {@link suggestedGameHalf} picked its game and half. */
+export type GameHalfReason = 'onAir' | 'notStarted' | 'firstOpen' | 'allDecided';
+
+/**
+ * {@link currentGameHalf} with the reason it was picked, for screens that pre-select it as a
+ * suggestion staff can see and change: the on-air marker; else nothing recorded yet (game 1, half 1);
+ * else every game has a declared winner (the last game); else the first game without a winner.
+ */
+export function suggestedGameHalf(m: Matchup): { game: number; half: 0 | 1; reason: GameHalfReason } {
+  const { game, half, marked } = currentGameHalf(m);
+  const reason: GameHalfReason = marked
+    ? 'onAir'
+    : !hasMatchData(m)
+      ? 'notStarted'
+      : m.games.length > 0 && m.games.every((g) => g.declaredWinner !== null)
+        ? 'allDecided'
+        : 'firstOpen';
+  return { game, half, reason };
+}
+
+/**
+ * The matchup's number for staff labels ("Match N"), 1-based. A matchup with a round and no explicit
+ * context (round robin, whose `order` counts across the whole group) is numbered within its round of
+ * its stage and group; any other uses `order + 1`, the number bracket labels use. Undefined when the
+ * matchup has neither.
+ */
+export function matchNumber(state: TournamentState, m: Matchup): number | undefined {
+  if (m.round === undefined || m.context) return m.order !== undefined ? m.order + 1 : undefined;
+  const same = Object.values(state.matchups)
+    .filter((x) => x.stageId === m.stageId && (x.groupId ?? '') === (m.groupId ?? '') && x.round === m.round && !x.context)
+    .sort((x, y) => (x.order ?? 0) - (y.order ?? 0) || x.id.localeCompare(y.id));
+  const i = same.findIndex((x) => x.id === m.id);
+  return i >= 0 ? i + 1 : undefined;
+}
+
 /** Metrics, timers or penalties of a half. The killer side doesn't count: it is usually planned before the game. */
 const hasHalfData = (h: Half) => Object.keys(h.values).length > 0 || Object.keys(h.timers).length > 0 || !!h.penalties;
 
