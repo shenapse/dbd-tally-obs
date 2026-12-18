@@ -1,6 +1,7 @@
 import { compareGame, formatPenalty, text, type AB, type ComparedMetric, type GameWinner, type Matchup } from '@dto/core';
 import { useI18n } from '../../i18n';
 import { formatMetric, sideColor, sideName } from '../../lib/format';
+import { halfKey, resetCollapsed } from '../../lib/halfCollapse';
 import { useNow, useStream } from '../../lib/streamContext';
 
 /**
@@ -17,6 +18,13 @@ export function GameCompare({ m, game, canEdit }: { m: Matchup; game: number; ca
   const missing = g.halves.every((h) => h.killer) && rows.some((r) => r.a.value === null || r.b.value === null);
   const name = (side: AB) => sideName(s.state, m, side, lang, side.toUpperCase());
   const declare = (winner: GameWinner) => s.append([{ type: 'game.declareWinner', payload: { matchupId: m.id, game, winner } }]);
+  const open = ([0, 1] as const).filter((h) => !g.halves[h].locked);
+  const timerRunning = open.some((h) => Object.keys(g.halves[h].timers).length > 0);
+  /** Offered once the set has a winner; staff decide, nothing locks by itself. */
+  const lockBoth = async () => {
+    const ok = await s.append(open.map((half) => ({ type: 'half.setLock', payload: { ref: { matchupId: m.id, game, half }, locked: true } }) as const));
+    if (ok) for (const half of open) resetCollapsed(halfKey(s.eventId, { matchupId: m.id, game, half }));
+  };
 
   const teamHead = (side: AB) => (
     <th scope="col">
@@ -86,6 +94,15 @@ export function GameCompare({ m, game, canEdit }: { m: Matchup; game: number; ca
           {t('input.clearWinner')}
         </button>
       </div>
+      {canEdit && g.declaredWinner && open.length > 0 && (
+        <div className="notice lock-offer">
+          <span>{t('input.lockBothPrompt')}</span>
+          <button type="button" className="btn-sm" disabled={timerRunning} onClick={() => void lockBoth()}>
+            {t('input.lockBoth')}
+          </button>
+          {timerRunning && <span className="hint">{t('input.lockNeedsStop')}</span>}
+        </div>
+      )}
     </div>
   );
 }

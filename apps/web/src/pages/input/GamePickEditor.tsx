@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { firstKillerAfter, gameKillerName, gameMapName, hasGameData, picksAfter, resolvePickChange, type AB, type GamePickChange, type Matchup } from '@dto/core';
+import { firstKillerAfter, gameKillerName, gameMapName, hasGameData, isGameLocked, picksAfter, resolvePickChange, type AB, type GamePickChange, type Matchup } from '@dto/core';
 import { useI18n } from '../../i18n';
 import { PickSelects, usedPicks } from '../../components/GamePicks';
 import { useStream } from '../../lib/streamContext';
@@ -10,7 +10,7 @@ import { useSideLabel } from '../../lib/useSideLabel';
  * shown as text behind a "Change" button. Changes are a draft until saved, and all are
  * saved in one entry: viewers never see a half-made change, and one undo takes it back.
  */
-export function GamePickEditor({ m, game, canEdit }: { m: Matchup; game: number; canEdit: boolean }) {
+export function GamePickEditor({ m, game, canEdit: canEditMatchup }: { m: Matchup; game: number; canEdit: boolean }) {
   const { t, lang } = useI18n();
   const s = useStream();
   const sideLabel = useSideLabel(m);
@@ -30,6 +30,9 @@ export function GamePickEditor({ m, game, canEdit }: { m: Matchup; game: number;
 
   const { config } = s.state;
   const g = m.games[game]!;
+  // Once both halves are locked, so is the pick.
+  const locked = isGameLocked(g);
+  const canEdit = canEditMatchup && !locked;
   const used = usedPicks(config, g);
   if (!used.killer && !used.map && !used.pickedBy) return <p className="hint">{t('input.noPools')}</p>;
 
@@ -57,6 +60,7 @@ export function GamePickEditor({ m, game, canEdit }: { m: Matchup; game: number;
             <span className="muted">{t('input.pickedBy')}</span> <strong>{side(g.pickedBy) || '—'}</strong>
           </span>
         )}
+        {canEditMatchup && locked && <span className="hint">{t('input.setLocked')}</span>}
         {canEdit && (
           <button ref={changeRef} type="button" className="btn-sm" aria-label={t('input.changePicksOf', { n: game + 1 })} onClick={() => setEditing(true)}>
             {t('input.changePicks')}
@@ -78,6 +82,8 @@ export function GamePickEditor({ m, game, canEdit }: { m: Matchup; game: number;
     ...(firstAfter !== first ? [{ label: t('matchups.firstKiller'), from: side(first), to: side(firstAfter) }] : []),
   ];
   const mapLost = change.mapId === null && chosen.mapId !== null;
+  // Under the picker rule a new pick can swap the sides, which a locked half keeps.
+  const movesLocked = firstAfter !== first && g.halves.some((h) => h.locked);
 
   const close = () => {
     setChosen({});
@@ -103,7 +109,7 @@ export function GamePickEditor({ m, game, canEdit }: { m: Matchup; game: number;
           onMap={(mapId) => setChosen((c) => ({ ...c, mapId }))}
           onPickedBy={(pickedBy) => setChosen((c) => ({ ...c, pickedBy }))}
         />
-        <button type="button" className="btn-primary" disabled={!dirty || saving} onClick={() => void save()}>
+        <button type="button" className="btn-primary" disabled={!dirty || saving || movesLocked} onClick={() => void save()}>
           {t('common.save')}
         </button>
         {(editing || touched) && (
@@ -119,6 +125,7 @@ export function GamePickEditor({ m, game, canEdit }: { m: Matchup; game: number;
           </div>
         ))}
         {mapLost && <p className="notice warn">{t('input.mapLost', { map })}</p>}
+        {movesLocked && <p className="notice warn">{t('input.pickMovesLocked')}</p>}
         {diffs.some((d) => d.from) && hasGameData(g) && <p className="hint">{t('input.picksKeepData')}</p>}
       </div>
     </div>

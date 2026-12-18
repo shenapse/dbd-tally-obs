@@ -67,6 +67,10 @@ export function describeEntry(e: LogEntry, state: TournamentState, proj: Project
         .join(', ');
       return T('desc.half.setPenalty', { game: ref.game + 1, half: ref.half + 1, penalties });
     }
+    case 'half.setLock': {
+      const { ref, locked } = e.payload;
+      return T(locked ? 'desc.half.lock' : 'desc.half.unlock', { game: ref.game + 1, half: ref.half + 1 });
+    }
     case 'game.setMap':
       return T('desc.game.setMap', { game: e.payload.game + 1, map: e.payload.map || '—' });
     case 'game.setPick': {
