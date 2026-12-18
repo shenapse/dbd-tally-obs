@@ -12,7 +12,7 @@ import { ExportPanel, RehearsalPanel } from './EventTools';
 type Draft = Omit<EventConfig, 'sandbox' | 'killers' | 'maps' | 'pickerPlaysKillerFirst'>;
 
 function toDraft(c: EventConfig): Draft {
-  return structuredClone({ name: c.name, mode: c.mode, customMetrics: c.customMetrics, defaultBestOf: c.defaultBestOf, hookPenalty: c.hookPenalty, theme: c.theme });
+  return structuredClone({ name: c.name, mode: c.mode, customMetrics: c.customMetrics, defaultBestOf: c.defaultBestOf, hookPenalty: c.hookPenalty, hookStatsCheck: c.hookStatsCheck, theme: c.theme });
 }
 
 export function EventSettings() {
@@ -48,6 +48,7 @@ export function EventSettings() {
           mode: draft.mode,
           defaultBestOf: draft.defaultBestOf,
           hookPenalty,
+          hookStatsCheck: draft.hookStatsCheck,
           theme,
           customMetrics: draft.customMetrics.map((m) => ({ ...m, label: cleanI18n(m.label), builtin: undefined })),
         },
@@ -83,6 +84,17 @@ export function EventSettings() {
           </div>
           {draft.mode !== s.state.config.mode && <p className="notice warn">{t('settings.modeWarn')}</p>}
         </section>
+
+        {draft.mode === '1v4' && (
+          <section className="card stack">
+            <h3>{t('settings.hookCheck')}</h3>
+            <label className="check">
+              <input type="checkbox" checked={draft.hookStatsCheck} onChange={(e) => update({ hookStatsCheck: e.target.checked })} />
+              {t('settings.hookCheckOn')}
+            </label>
+            <p className="hint">{t('settings.hookCheckHint')}</p>
+          </section>
+        )}
 
         {draft.mode === '1v4' && (
           <section className="card stack">
