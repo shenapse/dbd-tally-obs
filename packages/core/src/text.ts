@@ -1,19 +1,21 @@
 // Copy-paste text for people outside the tool, by audience (not by platform):
 //  - participants: match calls (who plays, when, where, which side), using private staff notes;
 //  - stream audience: half / game / matchup results.
-// Winners appear only when staff declared them; the tool never infers a result.
+// Staff define each text's exact wording as a template (see textTemplate.ts); the built-in
+// defaults below are used until they do. Winners appear only when staff declared them.
 
 import type { PrivateEventInfo, PrivateMatchupInfo } from './api';
 import { formatMs, metricsFor } from './metrics';
 import { addPenalties, formatPenalty, hookPenalty, round2, type HookPenalty } from './penalties';
 import { gameKillerName, gameMapName } from './pools';
-import { adjustedValue, creditedSide, matchupContext, otherSide, resolveSlot, seriesScore, text } from './selectors';
-import type { AB, Game, Lang, Matchup, MetricDef, TournamentState } from './types';
+import { adjustedValue, creditedSide, matchupContext, resolveSlot, seriesScore, text } from './selectors';
+import { renderItem, renderTemplate, type TemplateVars } from './textTemplate';
+import type { AB, EventConfig, Lang, Matchup, MetricDef, TextFormat, TextFormatLang, TextLevel, TournamentState } from './types';
 
 export interface GeneratedText {
   /** Full wording. */
   text: string;
-  /** Shorter variant for chats with tight limits. */
+  /** Shorter variant for chats with tight limits (same as `text` if the format has none). */
   compact: string;
 }
 
@@ -26,82 +28,218 @@ export function fitText(g: GeneratedText, maxChars?: number): string {
   return g.compact;
 }
 
-const W = {
-  en: {
-    tbd: 'TBD',
-    game: (n: number) => `Set ${n}`,
-    gameHalfSep: ' ',
-    gameShort: (n: number) => `S${n}`,
-    half: (h: 0 | 1) => (h === 0 ? '1st half' : '2nd half'),
-    halfShort: (h: 0 | 1) => (h === 0 ? 'H1' : 'H2'),
-    killer: 'Killer',
-    survivors: 'Survivors',
-    k: 'K',
-    s: 'S',
-    sep: ': ',
-    join: ' / ',
-    bar: ' | ',
-    ctx: (c: string) => (c ? `[${c}] ` : ''),
-    halfResult: 'result',
-    gameResult: (n: number) => `Set ${n} result`,
-    wins: (t: string) => `${t} wins`,
-    winsGame: (t: string) => `${t} wins the set`,
-    winsMatch: (t: string) => `${t} wins the matchup!`,
-    draw: 'Draw',
-    series: (a: number, b: number) => `Series ${a}–${b}`,
-    call: 'Match call',
-    start: 'Start',
-    lobby: 'Lobby',
-    pick: 'Killer pick',
-    pickedBy: (t: string) => ` (picked by ${t})`,
-    pickedByOnly: 'Killer picked by',
-    killerFirst: (t: string) => `${t} plays killer first`,
-    map: 'Map',
-    penalty: (p: string) => ` [${p} penalty]`,
-    penaltyShort: (p: string) => `[${p} pen.]`,
-    vs: 'vs',
+export type TextAudience = 'participant' | 'audience';
+
+// ---------------- placeholders ----------------
+
+export interface PlaceholderInfo {
+  name: string;
+  /** Smallest scope at which it has a value. */
+  level: TextLevel;
+  /** Flags print nothing; they keep or drop their [[ ]] part. */
+  flag?: boolean;
+  /** Set for per-metric placeholders. */
+  metric?: MetricDef;
+  /** Participant texts only (private notes). */
+  participantOnly?: boolean;
+}
+
+const P = (name: string, level: TextLevel, extra: Partial<PlaceholderInfo> = {}): PlaceholderInfo => ({ name, level, ...extra });
+
+const FIXED_PLACEHOLDERS: PlaceholderInfo[] = [
+  P('event', 'matchup'),
+  P('context', 'matchup'),
+  P('teamA', 'matchup'),
+  P('teamB', 'matchup'),
+  P('shortA', 'matchup'),
+  P('shortB', 'matchup'),
+  P('scoreA', 'matchup'),
+  P('scoreB', 'matchup'),
+  P('bestOf', 'matchup'),
+  P('matchupWinner', 'matchup'),
+  P('ifNoMatchupWinner', 'matchup', { flag: true }),
+  P('rosterA', 'matchup'),
+  P('rosterB', 'matchup'),
+  P('games', 'matchup'),
+  P('ifNoGame', 'matchup', { flag: true }),
+  P('ifNoHalf', 'matchup', { flag: true }),
+  P('startTime', 'matchup', { participantOnly: true }),
+  P('lobby', 'matchup', { participantOnly: true }),
+  P('note', 'matchup', { participantOnly: true }),
+  P('footer', 'matchup', { participantOnly: true }),
+  P('game', 'game'),
+  P('killer', 'game'),
+  P('map', 'game'),
+  P('pickedBy', 'game'),
+  P('killerFirst', 'game'),
+  P('killerSecond', 'game'),
+  P('gameWinner', 'game'),
+  P('ifDraw', 'game', { flag: true }),
+  P('ifNoWinner', 'game', { flag: true }),
+  P('ifNoKiller', 'game', { flag: true }),
+  P('statsA', 'game'),
+  P('statsB', 'game'),
+  P('half', 'half'),
+  P('killerTeam', 'half'),
+  P('survivorTeam', 'half'),
+  P('killerStats', 'half'),
+  P('survivorStats', 'half'),
+];
+
+/** Placeholders inside a stat item ({statItem}) and a game item ({gameItem}). */
+export const STAT_ITEM_PLACEHOLDERS = ['label', 'value', 'penalty'] as const;
+export const GAME_ITEM_PLACEHOLDERS = ['game', 'killerFirst', 'killerSecond', 'killer', 'map', 'pickedBy', 'gameWinner', 'ifDraw', 'ifNoWinner', 'ifNoKiller'] as const;
+
+/** Every placeholder a template may use, with per-metric ones for the event's metrics (A./B. per game, K./S. per half). */
+export function placeholderCatalog(config: Pick<EventConfig, 'mode' | 'customMetrics'>, audience: TextAudience): PlaceholderInfo[] {
+  const metrics = metricsFor(config);
+  return [
+    ...FIXED_PLACEHOLDERS.filter((p) => audience === 'participant' || !p.participantOnly),
+    ...metrics.flatMap((m) => [P(`A.${m.id}`, 'game', { metric: m }), P(`B.${m.id}`, 'game', { metric: m })]),
+    ...metrics.flatMap((m) => [P(`K.${m.id}`, 'half', { metric: m }), P(`S.${m.id}`, 'half', { metric: m })]),
+  ];
+}
+
+// ---------------- built-in defaults ----------------
+
+const EN_LISTS = { statItem: '{label}: {value}[[ [{penalty} penalty]]]', statSep: ' / ', shortStatItem: '{value}[[[{penalty} pen.]]]', shortStatSep: '/', playerSep: ', ' };
+const JA_LISTS = { statItem: '{label}：{value}[[［ペナルティ{penalty}］]]', statSep: '／', shortStatItem: '{value}[[[ペナ{penalty}]]]', shortStatSep: '/', playerSep: '、' };
+const EN_GAMES = { gameItem: '[[{ifNoWinner}Set {game}: {killerFirst} plays killer first]]', gameSep: '\n' };
+const JA_GAMES = { gameItem: '[[{ifNoWinner}第{game}セット：{killerFirst}が第1試合のキラー側を担当します]]', gameSep: '\n' };
+
+export const DEFAULT_AUDIENCE_FORMATS: readonly TextFormat[] = [
+  {
+    id: 'half',
+    name: { primary: 'Half result', ja: '試合の結果' },
+    level: 'half',
+    en: {
+      full:
+        '[[[{context}] ]]Set {game} half {half} result | [[Killer pick: {killer}[[ (picked by {pickedBy})]] | ]][[{ifNoKiller}Killer picked by: {pickedBy} | ]]' +
+        'Killer: {killerTeam}[[ ({killerStats})]] | Survivors: {survivorTeam}[[ ({survivorStats})]]',
+      short: '[[[{context}] ]]S{game} H{half} | {killerTeam}(K) {killerStats} | {survivorTeam}(S) {survivorStats}',
+      ...EN_LISTS,
+      ...EN_GAMES,
+    },
+    ja: {
+      full:
+        '[[【{context}】]]第{game}セット・第{half}試合の結果｜[[使用キラー：{killer}[[（{pickedBy}が選択）]]｜]][[{ifNoKiller}キラーを選んだチーム：{pickedBy}｜]]' +
+        'キラー側：{killerTeam}[[（{killerStats}）]]｜サバイバー側：{survivorTeam}[[（{survivorStats}）]]',
+      short: '[[【{context}】]]第{game}セット・第{half}試合｜{killerTeam}(K) {killerStats}｜{survivorTeam}(S) {survivorStats}',
+      ...JA_LISTS,
+      ...JA_GAMES,
+    },
   },
-  ja: {
-    tbd: '未定',
-    // Same terms as the UI: 第Nセット (game) / 第N試合 (half).
-    game: (n: number) => `第${n}セット`,
-    gameHalfSep: '・',
-    gameShort: (n: number) => `第${n}セット`,
-    half: (h: 0 | 1) => `第${h + 1}試合`,
-    halfShort: (h: 0 | 1) => `第${h + 1}試合`,
-    killer: 'キラー側',
-    survivors: 'サバイバー側',
-    k: 'K',
-    s: 'S',
-    sep: '：',
-    join: '／',
-    bar: '｜',
-    ctx: (c: string) => (c ? `【${c}】` : ''),
-    halfResult: 'の結果',
-    gameResult: (n: number) => `第${n}セットの結果`,
-    wins: (t: string) => `${t}の勝利`,
-    winsGame: (t: string) => `${t}の勝利`,
-    winsMatch: (t: string) => `${t}の勝利！`,
-    draw: '引き分け',
-    series: (a: number, b: number, teams: Record<AB, string>) => `通算 ${teams.a} ${a}-${b} ${teams.b}`,
-    call: '対戦案内',
-    start: '開始予定',
-    lobby: 'ロビー',
-    pick: '使用キラー',
-    pickedBy: (t: string) => `（${t}が選択）`,
-    pickedByOnly: 'キラーを選んだチーム',
-    killerFirst: (t: string) => `${t}が第1試合のキラー側を担当します`,
-    map: 'マップ',
-    penalty: (p: string) => `［ペナルティ${p}］`,
-    penaltyShort: (p: string) => `[ペナ${p}]`,
-    vs: 'vs',
+  {
+    id: 'game',
+    name: { primary: 'Set result', ja: 'セットの結果' },
+    level: 'game',
+    en: {
+      full:
+        '[[[{context}] ]]Set {game} result | [[Killer pick: {killer}[[ (picked by {pickedBy})]] | ]][[{ifNoKiller}Killer picked by: {pickedBy} | ]]' +
+        '{teamA}[[: {statsA}]] | {teamB}[[: {statsB}]] | [[{gameWinner} wins the set | ]][[{ifDraw}Draw | ]]Series {scoreA}–{scoreB}',
+      short: '[[[{context}] ]]S{game} | {teamA}[[={statsA}]] | {teamB}[[={statsB}]][[ | {gameWinner} wins]][[ | {ifDraw}Draw]]',
+      ...EN_LISTS,
+      ...EN_GAMES,
+    },
+    ja: {
+      full:
+        '[[【{context}】]]第{game}セットの結果｜[[使用キラー：{killer}[[（{pickedBy}が選択）]]｜]][[{ifNoKiller}キラーを選んだチーム：{pickedBy}｜]]' +
+        '{teamA}[[（{statsA}）]]｜{teamB}[[（{statsB}）]]｜[[{gameWinner}の勝利｜]][[{ifDraw}引き分け｜]]通算 {teamA} {scoreA}-{scoreB} {teamB}',
+      short: '[[【{context}】]]第{game}セット｜{teamA}[[={statsA}]]｜{teamB}[[={statsB}]][[｜{gameWinner}の勝利]][[｜{ifDraw}引き分け]]',
+      ...JA_LISTS,
+      ...JA_GAMES,
+    },
   },
-} as const;
+  {
+    id: 'matchup',
+    name: { primary: 'Matchup result', ja: '対戦結果' },
+    level: 'matchup',
+    en: {
+      full: '[[[{context}] ]]{teamA} {scoreA}–{scoreB} {teamB}[[ | {matchupWinner} wins the matchup!]]',
+      short: '[[[{context}] ]]{teamA} {scoreA}–{scoreB} {teamB}[[ | {matchupWinner} wins]]',
+      ...EN_LISTS,
+      ...EN_GAMES,
+    },
+    ja: {
+      full: '[[【{context}】]]{teamA} {scoreA}-{scoreB} {teamB}[[｜{matchupWinner}の勝利！]]',
+      ...JA_LISTS,
+      ...JA_GAMES,
+    },
+  },
+];
+
+export const DEFAULT_PARTICIPANT_FORMATS: readonly TextFormat[] = [
+  {
+    id: 'call',
+    name: { primary: 'Match call', ja: '対戦案内' },
+    level: 'matchup',
+    en: {
+      full: [
+        '[{event} | Match call][[ {context}]]',
+        '{teamA} vs {teamB}',
+        '[[Set {game}[[ half {half}]]',
+        ']][[Killer: {killer}',
+        ']][[Map: {map}',
+        ']][[{ifNoHalf}{killerFirst} plays killer first',
+        ']][[Killer: {killerTeam} / Survivors: {survivorTeam}',
+        ']][[{ifNoGame}{games}',
+        ']][[Start: {startTime}',
+        ']][[Lobby: {lobby}',
+        ']][[',
+        '{note}',
+        ']][[',
+        '{footer}]]',
+      ].join('\n'),
+      ...EN_LISTS,
+      ...EN_GAMES,
+    },
+    ja: {
+      full: [
+        '【{event}｜対戦案内】{context}',
+        '{teamA} vs {teamB}',
+        '[[第{game}セット[[・第{half}試合]]',
+        ']][[{ifNoHalf}{killerFirst}が第1試合のキラー側を担当します',
+        ']][[キラー側：{killerTeam}／サバイバー側：{survivorTeam}',
+        ']][[使用キラー：{killer}',
+        ']][[マップ：{map}',
+        ']][[{ifNoGame}{games}',
+        ']][[開始予定：{startTime}',
+        ']][[ロビー：{lobby}',
+        ']][[{teamA}：{rosterA}',
+        ']][[{teamB}：{rosterB}',
+        ']][[',
+        '{note}',
+        ']][[',
+        '{footer}]]',
+      ].join('\n'),
+      ...JA_LISTS,
+      ...JA_GAMES,
+    },
+  },
+];
+
+export const defaultFormats = (audience: TextAudience): readonly TextFormat[] =>
+  audience === 'audience' ? DEFAULT_AUDIENCE_FORMATS : DEFAULT_PARTICIPANT_FORMATS;
+
+/** The formats in effect: the event's own, else the built-in defaults. */
+export function audienceFormats(state: TournamentState): readonly TextFormat[] {
+  return state.audienceFormats ?? DEFAULT_AUDIENCE_FORMATS;
+}
+export function participantFormats(privateEvent: PrivateEventInfo | undefined | null): readonly TextFormat[] {
+  return privateEvent?.participantFormats ?? DEFAULT_PARTICIPANT_FORMATS;
+}
+
+/** The format's wording for `lang`, falling back to the other language. */
+export const formatLang = (f: TextFormat, lang: Lang): TextFormatLang | undefined => f[lang] ?? f[lang === 'en' ? 'ja' : 'en'];
+
+// ---------------- values ----------------
+
+const TBD = { en: 'TBD', ja: '未定' } as const;
 
 function teamName(state: TournamentState, m: Matchup, side: AB, lang: Lang): string {
   const id = resolveSlot(state, m, side);
   const t = id ? state.teams[id] : undefined;
-  return t ? text(t.name, lang).replace(/\s+/g, ' ').trim() : W[lang].tbd;
+  return t ? text(t.name, lang).replace(/\s+/g, ' ').trim() : TBD[lang];
 }
 
 const fmtValue = (def: MetricDef, v: number, lang: Lang) =>
@@ -130,144 +268,177 @@ function credited(state: TournamentState, m: Matchup, side: AB, halves: { game: 
   return out;
 }
 
-const detail = (pairs: Credit[], lang: Lang) =>
-  pairs.map(([d, v, p]) => `${text(d.label, lang)}${W[lang].sep}${fmtValue(d, v, lang)}${p ? W[lang].penalty(formatPenalty(p)) : ''}`).join(W[lang].join);
-const compactValues = (pairs: Credit[], lang: Lang) =>
-  pairs.map(([d, v, p]) => fmtValue(d, v, lang) + (p ? W[lang].penaltyShort(formatPenalty(p)) : '')).join('/');
-const compactHeader = (pairs: Credit[], lang: Lang) => pairs.map(([d]) => text(d.label, lang)).join('/');
-
-/** Which team picked the killer (and which killer), with a trailing bar; '' if not set. */
-function pickerPart(state: TournamentState, m: Matchup, g: Game, lang: Lang): string {
-  if (!g.pickedBy) return '';
-  const w = W[lang];
-  const team = teamName(state, m, g.pickedBy, lang);
-  const killer = gameKillerName(g, lang);
-  return (killer ? `${w.pick}${w.sep}${killer}${w.pickedBy(team)}` : `${w.pickedByOnly}${w.sep}${team}`) + w.bar;
+export interface TextScopeRef {
+  matchupId: string;
+  /** 0-based; omitted/null = the matchup as a whole. */
+  game?: number | null;
+  /** Omitted/null = the game as a whole. */
+  half?: 0 | 1 | null;
 }
 
-/** Result of one half. Null if the matchup/half doesn't exist or the killer side isn't set. `viewTs` evaluates running timers. */
-export function halfResultText(state: TournamentState, matchupId: string, game: number, half: 0 | 1, lang: Lang, viewTs?: number): GeneratedText | null {
-  const m = state.matchups[matchupId];
-  const h = m?.games[game]?.halves[half];
-  if (!m || !h?.killer) return null;
-  const w = W[lang];
-  const ks = h.killer;
-  const ss = otherSide(ks);
-  const kName = teamName(state, m, ks, lang);
-  const sName = teamName(state, m, ss, lang);
-  const kv = credited(state, m, ks, [{ game, half }], viewTs);
-  const sv = credited(state, m, ss, [{ game, half }], viewTs);
-  const ctx = w.ctx(matchupContext(state, m, lang));
-  const paren = (s: string) => (lang === 'ja' ? `（${s}）` : ` (${s})`);
-  const full =
-    `${ctx}${w.game(game + 1)}${w.gameHalfSep}${w.half(half)}${lang === 'ja' ? w.halfResult : ' ' + w.halfResult}${w.bar}${pickerPart(state, m, m.games[game]!, lang)}` +
-    `${w.killer}${w.sep}${kName}${kv.length ? paren(detail(kv, lang)) : ''}${w.bar}` +
-    `${w.survivors}${w.sep}${sName}${sv.length ? paren(detail(sv, lang)) : ''}`;
-  const compact =
-    `${ctx}${w.gameShort(game + 1)}${w.gameHalfSep}${w.halfShort(half)}${w.bar}` +
-    `${kName}(${w.k}) ${compactValues(kv, lang)}${w.bar}${sName}(${w.s}) ${compactValues(sv, lang)}`;
-  return { text: full, compact };
+export interface TextValueOptions {
+  /** Evaluates running timers. */
+  viewTs?: number;
+  /** Participant texts only. */
+  privateEvent?: PrivateEventInfo;
+  privateMatchup?: PrivateMatchupInfo;
 }
 
-/** Result of one game: metrics per team over both halves, the declared winner (if any) and the series score. */
-export function gameResultText(state: TournamentState, matchupId: string, game: number, lang: Lang): GeneratedText | null {
-  const m = state.matchups[matchupId];
-  const g = m?.games[game];
-  if (!m || !g) return null;
-  const w = W[lang];
-  const halves = [
-    { game, half: 0 as const },
-    { game, half: 1 as const },
-  ];
+const trimmed = (s: string | undefined) => s?.trim() ?? '';
+
+/** Placeholder values for one scope; `short` picks the short stat item / separator. */
+export function textVars(
+  state: TournamentState,
+  scope: TextScopeRef,
+  lang: Lang,
+  lists: TextFormatLang,
+  audience: TextAudience,
+  opts: TextValueOptions = {},
+  short = false,
+): Record<string, string | boolean> | null {
+  const m = state.matchups[scope.matchupId];
+  if (!m) return null;
+  const v: Record<string, string | boolean> = {};
   const names = { a: teamName(state, m, 'a', lang), b: teamName(state, m, 'b', lang) };
-  const vals = { a: credited(state, m, 'a', halves), b: credited(state, m, 'b', halves) };
-  const sc = seriesScore(m);
-  const ctx = w.ctx(matchupContext(state, m, lang));
-  const outcome =
-    g.declaredWinner === 'draw' ? w.draw : g.declaredWinner ? w.winsGame(names[g.declaredWinner]) : null;
-  const series = w.series(sc.a, sc.b, names);
-  const team = (s: AB) => {
-    const stats = detail(vals[s], lang) || '—';
-    return lang === 'ja' ? `${names[s]}（${stats}）` : `${names[s]}${w.sep}${stats}`;
+  const side = (s: AB | null | undefined) => (s ? names[s] : '');
+  const statItem = short ? (lists.shortStatItem ?? lists.statItem) : lists.statItem;
+  const statSep = short ? (lists.shortStatSep ?? lists.statSep) : lists.statSep;
+  const stats = (cs: Credit[]) =>
+    cs
+      .map(([d, val, p]) => renderItem(statItem, { label: text(d.label, lang), value: fmtValue(d, val, lang), penalty: p ? formatPenalty(p) : '' }))
+      .filter(Boolean)
+      .join(statSep);
+  const single = (cs: Credit[], prefix: string) => {
+    for (const def of metricsFor(state.config)) {
+      const c = cs.find(([d]) => d.id === def.id);
+      v[`${prefix}.${def.id}`] = c ? fmtValue(def, c[1], lang) : '';
+    }
   };
-  const full = [`${ctx}${w.gameResult(game + 1)}`, pickerPart(state, m, g, lang) + team('a'), team('b'), outcome ? `${outcome}${lang === 'ja' ? `（${series}）` : ` (${series})`}` : series].join(w.bar);
-  const header = compactHeader(vals.a.length >= vals.b.length ? vals.a : vals.b, lang);
-  const cteam = (s: AB) => `${names[s]}=${compactValues(vals[s], lang) || '—'}`;
-  const compact = [`${ctx}${w.gameShort(game + 1)} ${header}`, cteam('a'), cteam('b'), outcome ?? series].join(w.bar);
-  return { text: full, compact };
-}
+  const gameVars = (gi: number): Record<string, string | boolean> => {
+    const g = m.games[gi]!;
+    return {
+      game: String(gi + 1),
+      killer: gameKillerName(g, lang),
+      map: gameMapName(g, lang),
+      pickedBy: side(g.pickedBy),
+      killerFirst: side(g.halves[0].killer),
+      killerSecond: side(g.halves[1].killer),
+      gameWinner: g.declaredWinner === 'a' || g.declaredWinner === 'b' ? names[g.declaredWinner] : '',
+      ifDraw: g.declaredWinner === 'draw',
+      ifNoWinner: g.declaredWinner === null,
+      ifNoKiller: !g.killerPick,
+    };
+  };
 
-/** Matchup summary: declared game tally and, if declared, the matchup winner. */
-export function matchupResultText(state: TournamentState, matchupId: string, lang: Lang): GeneratedText | null {
-  const m = state.matchups[matchupId];
-  if (!m) return null;
-  const w = W[lang];
+  // Matchup
   const sc = seriesScore(m);
-  const a = teamName(state, m, 'a', lang);
-  const b = teamName(state, m, 'b', lang);
-  const ctx = w.ctx(matchupContext(state, m, lang));
-  const score = `${a} ${sc.a}${lang === 'ja' ? '-' : '–'}${sc.b} ${b}`;
-  const winner = m.declaredWinner ? (m.declaredWinner === 'a' ? a : b) : null;
-  const full = `${ctx}${score}${winner ? `${w.bar}${w.winsMatch(winner)}` : ''}`;
-  const compact = `${ctx}${score}${winner ? `${w.bar}${w.wins(winner)}` : ''}`;
+  const roster = (s: AB) => {
+    const id = resolveSlot(state, m, s);
+    return (id ? state.teams[id]?.players : undefined)?.map((p) => text(p, lang)).join(lists.playerSep) ?? '';
+  };
+  const gameOk = scope.game !== undefined && scope.game !== null && !!m.games[scope.game];
+  const halfOk = gameOk && scope.half !== undefined && scope.half !== null;
+  Object.assign(v, {
+    event: text(state.config.name, lang),
+    context: matchupContext(state, m, lang),
+    teamA: names.a,
+    teamB: names.b,
+    shortA: state.teams[resolveSlot(state, m, 'a') ?? '']?.short ?? '',
+    shortB: state.teams[resolveSlot(state, m, 'b') ?? '']?.short ?? '',
+    scoreA: String(sc.a),
+    scoreB: String(sc.b),
+    bestOf: String(m.bestOf),
+    matchupWinner: side(m.declaredWinner),
+    ifNoMatchupWinner: !m.declaredWinner,
+    rosterA: roster('a'),
+    rosterB: roster('b'),
+    games: m.games
+      .map((_, i) => renderItem(lists.gameItem, gameVars(i)))
+      .filter(Boolean)
+      .join(lists.gameSep),
+    ifNoGame: !gameOk,
+    ifNoHalf: !halfOk,
+  });
+  if (audience === 'participant') {
+    const pm = opts.privateMatchup ?? {};
+    v.startTime = trimmed(pm.startTime);
+    v.lobby = trimmed(pm.lobby);
+    v.note = trimmed(pm.note);
+    v.footer = opts.privateEvent?.participantFooter ? text(opts.privateEvent.participantFooter, lang).trim() : '';
+  }
+
+  // Game (empty when the scope has none)
+  Object.assign(v, { game: '', killer: '', map: '', pickedBy: '', killerFirst: '', killerSecond: '', gameWinner: '', ifDraw: false, ifNoWinner: false, ifNoKiller: false });
+  v.statsA = v.statsB = '';
+  if (gameOk) {
+    const gi = scope.game!;
+    Object.assign(v, gameVars(gi));
+    const halves = [
+      { game: gi, half: 0 as const },
+      { game: gi, half: 1 as const },
+    ];
+    const a = credited(state, m, 'a', halves, opts.viewTs);
+    const b = credited(state, m, 'b', halves, opts.viewTs);
+    v.statsA = stats(a);
+    v.statsB = stats(b);
+    single(a, 'A');
+    single(b, 'B');
+  } else {
+    single([], 'A');
+    single([], 'B');
+  }
+
+  // Half
+  Object.assign(v, { half: '', killerTeam: '', survivorTeam: '', killerStats: '', survivorStats: '' });
+  const h = halfOk ? m.games[scope.game!]!.halves[scope.half!] : undefined;
+  if (h?.killer) {
+    const ks = h.killer;
+    const ss: AB = ks === 'a' ? 'b' : 'a';
+    const ref = [{ game: scope.game!, half: scope.half! }];
+    const kc = credited(state, m, ks, ref, opts.viewTs);
+    const sc2 = credited(state, m, ss, ref, opts.viewTs);
+    Object.assign(v, { half: String(scope.half! + 1), killerTeam: names[ks], survivorTeam: names[ss], killerStats: stats(kc), survivorStats: stats(sc2) });
+    single(kc, 'K');
+    single(sc2, 'S');
+  } else {
+    if (halfOk) v.half = String(scope.half! + 1);
+    single([], 'K');
+    single([], 'S');
+  }
+  return v;
+}
+
+/**
+ * Render one format for a scope. Null if the matchup does not exist, the scope does not reach the
+ * format's level (no game / half picked), or, for a half-level format, the half has no killer side yet.
+ */
+export function renderTextFormat(
+  state: TournamentState,
+  format: TextFormat,
+  scope: TextScopeRef,
+  lang: Lang,
+  audience: TextAudience,
+  opts: TextValueOptions = {},
+): GeneratedText | null {
+  const m = state.matchups[scope.matchupId];
+  const lists = formatLang(format, lang);
+  if (!m || !lists) return null;
+  const hasGame = scope.game !== undefined && scope.game !== null && !!m.games[scope.game];
+  const hasHalf = hasGame && scope.half !== undefined && scope.half !== null;
+  if (format.level !== 'matchup' && !hasGame) return null;
+  if (format.level === 'half' && (!hasHalf || !m.games[scope.game!]!.halves[scope.half!].killer)) return null;
+  const full = renderTemplate(lists.full, textVars(state, scope, lang, lists, audience, opts)!);
+  const compact = lists.short?.trim() ? renderTemplate(lists.short, textVars(state, scope, lang, lists, audience, opts, true)!) : full;
   return { text: full, compact };
 }
 
-export interface ParticipantCallOptions {
-  /** 0-based game index; omitted = the matchup as a whole. */
-  game?: number;
-  half?: 0 | 1;
-  event?: PrivateEventInfo;
-  matchup?: PrivateMatchupInfo;
-  /** Include team rosters if present. Default true. */
-  rosters?: boolean;
-}
-
-/** Multi-line match call for participants (lobby details come from private staff notes). */
-export function participantCallText(state: TournamentState, matchupId: string, lang: Lang, opts: ParticipantCallOptions = {}): string | null {
-  const m = state.matchups[matchupId];
-  if (!m) return null;
-  const w = W[lang];
-  const lines: string[] = [];
-  const ev = text(state.config.name, lang);
-  const ctx = matchupContext(state, m, lang);
-  lines.push(lang === 'ja' ? `【${ev}｜${w.call}】${ctx}` : `[${ev} | ${w.call}] ${ctx}`.trim());
-  const a = teamName(state, m, 'a', lang);
-  const b = teamName(state, m, 'b', lang);
-  lines.push(`${a} ${w.vs} ${b}`);
-  if (opts.game !== undefined && m.games[opts.game]) {
-    const g = m.games[opts.game]!;
-    lines.push(opts.half !== undefined ? `${w.game(opts.game + 1)}${w.gameHalfSep}${w.half(opts.half)}` : w.game(opts.game + 1));
-    const h = g.halves[opts.half ?? 0];
-    if (h.killer && opts.half === undefined) lines.push(w.killerFirst(h.killer === 'a' ? a : b));
-    else if (h.killer) {
-      const k = h.killer === 'a' ? a : b;
-      const s = h.killer === 'a' ? b : a;
-      lines.push(`${w.killer}${w.sep}${k}${w.join}${w.survivors}${w.sep}${s}`);
-    }
-    const pick = gameKillerName(g, lang);
-    if (pick) lines.push(`${w.pick}${w.sep}${pick}`);
-    const map = gameMapName(g, lang);
-    if (map) lines.push(`${w.map}${w.sep}${map}`);
-  } else {
-    // The matchup as a whole: who starts as killer in each game still to be decided, where known.
-    m.games.forEach((g, i) => {
-      const first = g.halves[0].killer;
-      if (first && g.declaredWinner === null) lines.push(`${w.game(i + 1)}${w.sep}${w.killerFirst(first === 'a' ? a : b)}`);
-    });
-  }
-  const pm = opts.matchup ?? {};
-  if (pm.startTime?.trim()) lines.push(`${w.start}${w.sep}${pm.startTime.trim()}`);
-  if (pm.lobby?.trim()) lines.push(`${w.lobby}${w.sep}${pm.lobby.trim()}`);
-  if (opts.rosters !== false) {
-    for (const side of ['a', 'b'] as const) {
-      const id = resolveSlot(state, m, side);
-      const players = id ? state.teams[id]?.players : undefined;
-      if (players?.length) lines.push(`${side === 'a' ? a : b}${w.sep}${players.map((p) => text(p, lang)).join(lang === 'ja' ? '、' : ', ')}`);
-    }
-  }
-  if (pm.note?.trim()) lines.push('', pm.note.trim());
-  const footer = opts.event?.participantFooter ? text(opts.event.participantFooter, lang).trim() : '';
-  if (footer) lines.push('', footer);
-  return lines.join('\n');
+/** A blank format for the editor's "Add text". */
+export function blankFormat(id: string, level: TextLevel): TextFormat {
+  return {
+    id,
+    name: { primary: 'New text', ja: '新しいテキスト' },
+    level,
+    en: { full: '', ...EN_LISTS, ...EN_GAMES },
+    ja: { full: '', ...JA_LISTS, ...JA_GAMES },
+  };
 }

@@ -55,3 +55,19 @@ export function prng(seed: number): () => number {
 }
 
 export const pick = <T>(rnd: () => number, xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)]!;
+
+// ---- default text formats, by id (tests only) ----
+import { DEFAULT_AUDIENCE_FORMATS, DEFAULT_PARTICIPANT_FORMATS, renderTextFormat, type Lang, type PrivateEventInfo, type PrivateMatchupInfo, type TournamentState } from '../src';
+
+const fmt = (id: string) => [...DEFAULT_AUDIENCE_FORMATS, ...DEFAULT_PARTICIPANT_FORMATS].find((f) => f.id === id)!;
+export const halfResultText = (s: TournamentState, id: string, game: number, half: 0 | 1, lang: Lang, viewTs?: number) =>
+  renderTextFormat(s, fmt('half'), { matchupId: id, game, half }, lang, 'audience', { viewTs });
+export const gameResultText = (s: TournamentState, id: string, game: number, lang: Lang) =>
+  renderTextFormat(s, fmt('game'), { matchupId: id, game }, lang, 'audience');
+export const matchupResultText = (s: TournamentState, id: string, lang: Lang) => renderTextFormat(s, fmt('matchup'), { matchupId: id }, lang, 'audience');
+export const participantCallText = (
+  s: TournamentState,
+  id: string,
+  lang: Lang,
+  o: { game?: number; half?: 0 | 1; event?: PrivateEventInfo; matchup?: PrivateMatchupInfo } = {},
+) => renderTextFormat(s, fmt('call'), { matchupId: id, game: o.game, half: o.half }, lang, 'participant', { privateEvent: o.event, privateMatchup: o.matchup })?.text ?? null;

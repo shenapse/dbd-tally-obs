@@ -162,8 +162,42 @@ export interface StageResult {
   advancers?: string[];
 }
 
+/** The smallest scope a generated text needs: a half, a game, or the matchup as a whole. */
+export type TextLevel = 'half' | 'game' | 'matchup';
+export const TEXT_LEVELS: readonly TextLevel[] = ['matchup', 'game', 'half'];
+
+/** One language of a text format: templates with {placeholders} plus how lists are written. */
+export interface TextFormatLang {
+  /** Template; literal newlines and separators, [[optional parts]]. */
+  full: string;
+  /** Used instead of `full` when that is over the max-characters limit. */
+  short?: string;
+  /** One stat in {killerStats} etc.: placeholders {label}, {value}, {penalty}. */
+  statItem: string;
+  statSep: string;
+  /** Stat item / separator in the short template; fall back to statItem / statSep. */
+  shortStatItem?: string;
+  shortStatSep?: string;
+  /** Between players in {rosterA} / {rosterB}. */
+  playerSep: string;
+  /** One game in {games}; an item that comes out empty is left out. */
+  gameItem: string;
+  gameSep: string;
+}
+
+/** A staff-defined copy-paste text. A missing language falls back to the other one. */
+export interface TextFormat {
+  id: string;
+  name: I18nText;
+  level: TextLevel;
+  en?: TextFormatLang;
+  ja?: TextFormatLang;
+}
+
 export interface TournamentState {
   config: EventConfig;
+  /** Stream-audience text formats; null = the built-in defaults. */
+  audienceFormats: TextFormat[] | null;
   teams: Record<string, Team>;
   stages: Record<string, Stage>;
   groups: Record<string, Group>;

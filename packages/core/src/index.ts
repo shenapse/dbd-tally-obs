@@ -16,3 +16,4 @@ export * from './ids';
 export * from './generators/doubleElim';
 export * from './seed';
 export * from './text';
+export * from './textTemplate';

@@ -17,6 +17,7 @@ export function configSeedEvents(state: TournamentState, opts: SeedOptions = {})
   const out: EventInput[] = [];
   const { customMetrics, defaultBestOf, hookPenalty, killers, maps, mode, name, pickerPlaysKillerFirst, sandbox, theme } = { ...state.config, ...opts.config };
   out.push({ type: 'config.set', payload: { name, mode, customMetrics, killers, maps, pickerPlaysKillerFirst, hookPenalty, defaultBestOf, theme, sandbox } });
+  if (state.audienceFormats) out.push({ type: 'texts.set', payload: { formats: structuredClone(state.audienceFormats) } });
   for (const t of Object.values(state.teams)) out.push({ type: 'team.upsert', payload: structuredClone(t) });
   for (const st of Object.values(state.stages)) out.push({ type: 'stage.upsert', payload: structuredClone(st) });
   for (const g of Object.values(state.groups)) out.push({ type: 'group.upsert', payload: structuredClone(g) });

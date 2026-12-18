@@ -217,7 +217,7 @@ const SNAPSHOT_CACHE = 8;
 export const BODY_LIMITS = {
   events: 1_000_000,
   small: 4 * 1024,
-  privateEvent: 16 * 1024,
+  privateEvent: 256 * 1024,
   privateMatchup: 4 * 1024,
 } as const;
 

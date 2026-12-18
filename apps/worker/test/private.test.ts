@@ -58,7 +58,7 @@ describe('private notes', () => {
     expect((await put(s.eventId, s.op.token, `/matchups/${M}`, { lobby: 'x'.repeat(401) })).status).toBe(400);
     expect((await put(s.eventId, s.op.token, `/matchups/${M}`, { extra: 1 })).body.error).toBe('invalid_request');
     expect((await put(s.eventId, s.op.token, '/event', { participantFooter: { en: 'no primary' } })).status).toBe(400);
-    const big = await put(s.eventId, s.op.token, '/event', { participantFooter: { primary: 'x'.repeat(20_000) } });
+    const big = await put(s.eventId, s.op.token, '/event', { participantFooter: { primary: 'x'.repeat(300_000) } });
     expect(big.status).toBe(413);
     expect(big.body.error).toBe('payload_too_large');
 

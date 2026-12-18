@@ -7,7 +7,6 @@ import {
   gameMapName,
   killerPickChange,
   mapsForKiller,
-  participantCallText,
   picksAfter,
   reduce,
   resolvePickChange,
@@ -15,7 +14,7 @@ import {
   type EventInput,
   type GamePickChange,
 } from '../src';
-import { LogBuilder, basicSetup } from './helpers';
+import { LogBuilder, basicSetup, participantCallText } from './helpers';
 
 const maps = [
   { id: 'lery', name: { primary: "Léry's", ja: 'レリー記念研究所' } },
@@ -188,7 +187,7 @@ describe('helpers', () => {
   });
   it('participant call names the killer and map', () => {
     const { state } = proj(setPick({ killerId: 'nurse', mapId: 'coal' }));
-    expect(participantCallText(state, 'm1', 'en', { game: 0 })).toContain('Killer pick: Nurse\nMap: Coal Tower');
+    expect(participantCallText(state, 'm1', 'en', { game: 0 })).toContain('Killer: Nurse\nMap: Coal Tower');
     expect(participantCallText(state, 'm1', 'ja', { game: 0 })).toContain('使用キラー：ナース\nマップ：Coal Tower');
   });
 });
