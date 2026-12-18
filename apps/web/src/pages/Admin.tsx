@@ -1,17 +1,22 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { Fragment, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import {
+  ADMIN_ACTIVITY_DEFAULT,
   EXPORT_FORMAT,
   linkUrl,
+  DELETE_GRACE_DAYS,
   REHEARSAL_DEFAULT_TTL_HOURS,
   REHEARSAL_MAX_TTL_HOURS,
+  type AdminActivityResponse,
   type ExportFile,
   type I18nText,
   type Mode,
+  type LogEntry,
   type RegistryEntry,
 } from '@dto/core';
 import { useI18n } from '../i18n';
 import { adminApi } from '../lib/api';
+import { describeEntry, type DescribeLog } from '../lib/describe';
 import { cleanI18n, emptyI18n, fmtDateTime } from '../lib/format';
 import { useToast } from '../lib/toast';
 import { Empty, Field, I18nTextField, LangToggle, UrlBox } from '../components/common';
@@ -27,6 +32,63 @@ export function Admin() {
   const [mode, setMode] = useState<Mode>('1v4');
   const [created, setCreated] = useState<{ id: string; url: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Events whose recent changes are shown. */
+  const [openActivity, setOpenActivity] = useState<Set<string>>(() => new Set());
+  const [acting, setActing] = useState<string | null>(null);
+
+  const toggleActivity = (id: string) =>
+    setOpenActivity((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  /** Copies of `id` that are live now (they are deleted together with it). */
+  const liveCopies = (id: string): RegistryEntry[] => {
+    if (!events) return [];
+    const out: RegistryEntry[] = [];
+    const walk = (src: string) => {
+      for (const e of events) {
+        if (e.sandboxOf === src && !e.deletedAt) {
+          out.push(e);
+          walk(e.id);
+        }
+      }
+    };
+    walk(id);
+    return out;
+  };
+
+  const act = async (ev: RegistryEntry, kind: 'delete' | 'restore' | 'purge') => {
+    let question: string | null = null;
+    if (kind === 'delete') {
+      const copies = liveCopies(ev.id);
+      question = t('admin.confirmDelete', { name: ev.name, days: DELETE_GRACE_DAYS });
+      if (copies.length) question += `\n\n${t('admin.confirmDeleteCopies', { n: copies.length, names: copies.map((c) => c.name).join(', ') })}`;
+    } else if (kind === 'purge') {
+      question = t('admin.confirmPurge', { name: ev.name });
+    }
+    if (question && !confirm(question)) return;
+    setActing(ev.id);
+    try {
+      if (kind === 'delete') {
+        const r = await adminApi.deleteEvent(key, ev.id);
+        toast.push('success', t('admin.deleted', { n: r.deleted.length }));
+      } else if (kind === 'restore') {
+        const r = await adminApi.restoreEvent(key, ev.id);
+        toast.push('success', t('admin.restored', { n: r.restored.length }));
+      } else {
+        const r = await adminApi.purgeEvent(key, ev.id);
+        toast.push('success', t('admin.purged', { n: r.purged.length }));
+      }
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setActing(null);
+      void load();
+    }
+  };
 
   const saveKey = (k: string) => {
     setKey(k);
@@ -59,7 +121,7 @@ export function Admin() {
   };
 
   return (
-    <div className="page narrow">
+    <div className="page narrow admin">
       <header className="topbar">
         <div className="brand">
           <span className="brand-app">{t('app.name')}</span>
@@ -128,38 +190,87 @@ export function Admin() {
                     <th>{t('common.id')}</th>
                     <th>{t('admin.createdAt')}</th>
                     <th>{t('admin.source')}</th>
-                    <th>{t('admin.expires')}</th>
+                    <th>{t('admin.status')}</th>
+                    <th>{t('admin.actions')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {events.map((ev) => (
-                    <tr key={ev.id}>
-                      <td>
-                        {ev.name} {ev.sandbox && <span className="tag tag-warn">{t('admin.rehearsal')}</span>}
-                      </td>
-                      <td>{ev.mode}</td>
-                      <td className="mono small">{ev.id}</td>
-                      <td>{fmtDateTime(ev.createdAt, lang)}</td>
-                      <td className="small">
-                        {ev.sandboxOf ? (
-                          <span title={ev.sandboxOf}>
-                            {events.find((x) => x.id === ev.sandboxOf)?.name ?? <span className="mono">{ev.sandboxOf.slice(0, 8)}…</span>}
-                          </span>
-                        ) : (
-                          ''
-                        )}
-                      </td>
-                      <td className="small">
-                        {ev.expiresAt ? (
-                          <>
-                            {fmtDateTime(ev.expiresAt, lang)}{' '}
-                            {ev.expiresAt < Date.now() && <span className="tag tag-danger">{t('admin.expired')}</span>}
-                          </>
-                        ) : (
-                          ''
-                        )}
-                      </td>
-                    </tr>
+                    <Fragment key={ev.id}>
+                      <tr className={ev.deletedAt ? 'row-deleted' : undefined}>
+                        <td>
+                          {ev.name} {ev.sandbox && <span className="tag tag-warn">{t('admin.rehearsal')}</span>}
+                        </td>
+                        <td>{ev.mode}</td>
+                        <td className="mono small" title={ev.id}>
+                          {ev.id.slice(0, 8)}…
+                        </td>
+                        <td>{fmtDateTime(ev.createdAt, lang)}</td>
+                        <td className="small">
+                          {ev.sandboxOf ? (
+                            <span title={ev.sandboxOf}>
+                              {events.find((x) => x.id === ev.sandboxOf)?.name ?? <span className="mono">{ev.sandboxOf.slice(0, 8)}…</span>}
+                            </span>
+                          ) : (
+                            ''
+                          )}
+                        </td>
+                        <td className="small">
+                          {ev.deletedAt ? (
+                            <div className="stack-tight">
+                              <span>
+                                <span className="tag tag-danger">{t('admin.deletedTag')}</span>{' '}
+                                {t(`admin.deletedBy.${ev.deletedBy ?? 'admin'}`, {
+                                  source: events.find((x) => x.id === ev.deletedWith)?.name ?? ev.deletedWith?.slice(0, 8) ?? '',
+                                })}{' '}
+                                {fmtDateTime(ev.deletedAt, lang)}
+                              </span>
+                              {ev.purgeAt && <span className="muted">{t('admin.purgeAt', { at: fmtDateTime(ev.purgeAt, lang) })}</span>}
+                            </div>
+                          ) : ev.expiresAt ? (
+                            <>
+                              {t('admin.expires')} {fmtDateTime(ev.expiresAt, lang)}{' '}
+                              {ev.expiresAt < Date.now() && <span className="tag tag-danger">{t('admin.expired')}</span>}
+                            </>
+                          ) : (
+                            <span className="muted">{t('admin.live')}</span>
+                          )}
+                        </td>
+                        <td>
+                          <div className="row wrap">
+                            <button
+                              type="button"
+                              className="btn-sm"
+                              aria-expanded={openActivity.has(ev.id)}
+                              onClick={() => toggleActivity(ev.id)}
+                            >
+                              {openActivity.has(ev.id) ? '▾' : '▸'} {t('admin.activity')}
+                            </button>
+                            {ev.deletedAt ? (
+                              <>
+                                <button type="button" className="btn-sm" disabled={acting === ev.id} onClick={() => act(ev, 'restore')}>
+                                  {t('admin.restore')}
+                                </button>
+                                <button type="button" className="btn-sm btn-danger" disabled={acting === ev.id} onClick={() => act(ev, 'purge')}>
+                                  {t('admin.purge')}
+                                </button>
+                              </>
+                            ) : (
+                              <button type="button" className="btn-sm btn-danger" disabled={acting === ev.id} onClick={() => act(ev, 'delete')}>
+                                {t('common.delete')}
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                      {openActivity.has(ev.id) && (
+                        <tr className="activity-row">
+                          <td colSpan={7}>
+                            <Activity adminKey={key} eventId={ev.id} />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
@@ -167,6 +278,64 @@ export function Admin() {
           </section>
         )}
       </main>
+    </div>
+  );
+}
+
+/** An admin's look at the latest changes of one event (GET /api/admin/events/:id/activity). */
+function Activity({ adminKey, eventId }: { adminKey: string; eventId: string }) {
+  const { t, lang } = useI18n();
+  const toast = useToast();
+  const [data, setData] = useState<AdminActivityResponse | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  const load = async () => {
+    try {
+      setData(await adminApi.activity(adminKey, eventId, ADMIN_ACTIVITY_DEFAULT));
+      setFailed(false);
+    } catch (e) {
+      setFailed(true);
+      toast.error(e);
+    }
+  };
+  useEffect(() => {
+    void load();
+  }, [adminKey, eventId]);
+
+  if (!data) return failed ? null : <p className="muted small">{t('common.loading')}</p>;
+  const all = [...data.entries, ...data.related];
+  const bySeqMap = new Map<number, LogEntry>(all.map((e) => [e.seq, e]));
+  const log: DescribeLog = { entries: all.sort((a, b) => a.seq - b.seq), bySeq: (seq) => bySeqMap.get(seq) };
+  const actors = new Map(data.actors.map((a) => [a.linkId, a]));
+  const actorLabel = (id: string) => {
+    const a = actors.get(id);
+    return a ? `${a.label} (${t(`role.${a.role}`)})` : id.slice(0, 8);
+  };
+
+  return (
+    <div className="stack-tight">
+      <div className="row between">
+        <span className="muted small">{t('admin.activityOf', { n: data.entries.length, total: data.total })}</span>
+        <button type="button" className="btn-sm btn-ghost" onClick={() => void load()}>
+          {t('admin.refresh')}
+        </button>
+      </div>
+      {data.entries.length === 0 ? (
+        <Empty>{t('admin.noActivity')}</Empty>
+      ) : (
+        <ol className="history history-admin">
+          {data.entries.map((e) => (
+            <li key={e.seq} className={e.type === 'revoke' ? 'meta' : ''}>
+              <span className="mono muted">#{e.seq}</span>
+              <span className="mono muted">{fmtDateTime(e.ts, lang)}</span>
+              <span className="muted actor" title={actorLabel(e.actor)}>
+                {actorLabel(e.actor)}
+              </span>
+              <span className="desc">{describeEntry(e, data.state, log, lang)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import type {
+  AdminActivityResponse,
   DeleteEventRequest,
   DeleteEventResponse,
   ActorsResponse,
@@ -104,6 +105,12 @@ export const adminApi = {
   listEvents: (key: string) => request<{ events: RegistryEntry[] }>('GET', '/api/admin/events', key),
   createEvent: (key: string, body: CreateEventRequest) => request<CreateEventResponse>('POST', '/api/admin/events', key, body),
   importEvent: (key: string, body: ImportRequest) => request<CreateEventResponse>('POST', '/api/admin/import', key, body),
+  deleteEvent: (key: string, id: string) => request<DeleteEventResponse>('DELETE', `/api/admin/events/${encodeURIComponent(id)}`, key),
+  restoreEvent: (key: string, id: string) =>
+    request<{ restored: string[] }>('POST', `/api/admin/events/${encodeURIComponent(id)}/restore`, key),
+  purgeEvent: (key: string, id: string) => request<{ purged: string[] }>('POST', `/api/admin/events/${encodeURIComponent(id)}/purge`, key),
+  activity: (key: string, id: string, limit?: number) =>
+    request<AdminActivityResponse>('GET', `/api/admin/events/${encodeURIComponent(id)}/activity${limit ? `?limit=${limit}` : ''}`, key),
 };
 
 // ---- Event-scoped API bound to one link token ----

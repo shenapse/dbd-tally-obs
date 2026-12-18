@@ -319,7 +319,13 @@ td.winner { color: var(--win); font-weight: 700; }
 .history li.inactive .desc { text-decoration: line-through; color: var(--muted); }
 .history li.meta { opacity: 0.6; font-size: 0.82rem; }
 .history .actor { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history.history-admin { max-height: 360px; }
+.history.history-admin li { grid-template-columns: 3.5rem 9.5rem 12rem 1fr; }
+.stack-tight { display: flex; flex-direction: column; gap: 0.25rem; }
+.row-deleted > td:first-child { text-decoration: line-through; color: var(--muted); }
+.activity-row > td { background: var(--panel-2); }
 .danger-zone { border-color: #7f1d1d; }
+.page.narrow.admin main { max-width: 1240px; }
 
 /* ---------- caster ---------- */
 .caster { display: grid; grid-template-columns: minmax(340px, 480px) 1fr; gap: 1rem; padding: 1rem; align-items: start; }

@@ -2,8 +2,11 @@ import { metricById, text, type Lang, type LogEntry, type Matchup, type Projecto
 import { translate } from '../i18n';
 import { formatMetric, sideName, teamName } from './format';
 
+/** What `describeEntry` reads from the log: a Projector, or a partial log (admin activity). */
+export type DescribeLog = Pick<Projector, 'entries' | 'bySeq'>;
+
 /** Current name of a killer/map, else the last one it had in the log. */
-function poolName(pool: 'killers' | 'maps', id: string, state: TournamentState, proj: Projector, lang: Lang): string {
+function poolName(pool: 'killers' | 'maps', id: string, state: TournamentState, proj: DescribeLog, lang: Lang): string {
   const cur = state.config[pool].find((x) => x.id === id);
   if (cur) return text(cur.name, lang);
   for (let i = proj.entries.length - 1; i >= 0; i--) {
@@ -15,7 +18,7 @@ function poolName(pool: 'killers' | 'maps', id: string, state: TournamentState, 
 }
 
 /** Human-readable one-line description of a log entry, in `lang`. Uses the current state for names. */
-export function describeEntry(e: LogEntry, state: TournamentState, proj: Projector, lang: Lang): string {
+export function describeEntry(e: LogEntry, state: TournamentState, proj: DescribeLog, lang: Lang): string {
   const T = (k: Parameters<typeof translate>[1], v?: Record<string, string | number>) => translate(lang, k, v);
   const ab = (m: Matchup | undefined, side: 'a' | 'b' | 'draw' | null): string => {
     if (side === null) return '—';
