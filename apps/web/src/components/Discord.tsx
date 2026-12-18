@@ -4,7 +4,6 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'rea
 import {
   canConfigure,
   charCount,
-  currentGameHalf,
   DISCORD_MAX_CHARS,
   DISCORD_MAX_MENTIONS,
   discordCallKey,
@@ -13,13 +12,14 @@ import {
   discordRoom,
   fitText,
   groupsOfStage,
-  matchupContext,
   mentionString,
   parseMentions,
   participantFormats,
   renderTextFormat,
   sortedMatchups,
+  suggestedGameHalf,
   text,
+  LANGS,
   type DiscordMention,
   type DiscordPings,
   type DiscordSend,
@@ -29,10 +29,11 @@ import {
 } from '@dto/core';
 import { useI18n } from '../i18n';
 import { ApiError } from '../lib/api';
-import { fmtTime, matchupTitle, shortMatchupLabel, teamName } from '../lib/format';
+import { fmtTime, matchupPlace, matchupTitle, teamName } from '../lib/format';
 import { useStream } from '../lib/streamContext';
 import { useToast } from '../lib/toast';
 import { Field } from './common';
+import { PickNow, PickTag, useGameHalfLabel, type PickSource } from './PickTag';
 import { StagePicker } from './StagePicker';
 
 // ---------------- shared helpers ----------------
@@ -217,6 +218,7 @@ function SendLog({ sends }: { sends: DiscordSend[] }) {
   const { t, lang } = useI18n();
   const s = useStream();
   const sentLabel = useSentLabel();
+  const scopeLabel = useGameHalfLabel();
   return (
     <details>
       <summary>{t('discord.log', { n: sends.length })}</summary>
@@ -225,8 +227,8 @@ function SendLog({ sends }: { sends: DiscordSend[] }) {
           const m = s.state.matchups[x.matchupId];
           return (
             <li key={x.id}>
-              {sentLabel(x)} · {m ? `${shortMatchupLabel(s.state, m, lang)} ${matchupTitle(s.state, m, lang, t('common.tbd'))}` : x.matchupId} · {x.label}
-              {x.callKey.includes(':') && <span className="muted"> ({callScope(x.callKey, t)})</span>}
+              {sentLabel(x)} · {m ? `${matchupPlace(s.state, m, lang)} · ${matchupTitle(s.state, m, lang, t('common.tbd'))}` : x.matchupId} · {x.label}
+              {x.callKey.includes(':') && <span className="muted"> ({scopeLabel(callScope(x.callKey).game, callScope(x.callKey).half)})</span>}
               {x.rehearsal && <span className="tag">{t('discord.rehearsalTag')}</span>}
             </li>
           );
@@ -236,10 +238,11 @@ function SendLog({ sends }: { sends: DiscordSend[] }) {
   );
 }
 
-function callScope(callKey: string, t: ReturnType<typeof useI18n>['t']): string {
+/** The set and half a call key was made for (see discordCallKey). */
+function callScope(callKey: string): { game: number | null; half: 0 | 1 | null } {
   const g = /:g(\d+)/.exec(callKey);
-  const h = /:h(\d)/.exec(callKey);
-  return [g ? t('input.game', { n: Number(g[1]) + 1 }) : '', h ? t('input.half', { n: Number(h[1]) + 1 }) : ''].filter(Boolean).join(' · ');
+  const h = /:h([01])/.exec(callKey);
+  return { game: g ? Number(g[1]) : null, half: g && h ? (Number(h[1]) as 0 | 1) : null };
 }
 
 // ---------------- team mentions (Teams tab) ----------------
@@ -326,31 +329,46 @@ export interface DiscordCall {
   label: string;
 }
 
+/** What staff approve: the message as shown when the confirm opened. Sends post exactly this. */
+interface FrozenCall {
+  content: string;
+  message: string;
+  prevId?: string;
+}
+
 /** "Send to Discord" for one generated participant text (`content` = the text as shown). */
 export function DiscordSendButton({ call, content }: { call: DiscordCall; content: string }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const s = useStream();
   const toast = useToast();
   const access = useDiscordAccess();
   const sentLabel = useSentLabel();
-  const [open, setOpen] = useState(false);
+  const scopeLabel = useGameHalfLabel();
+  const [frozen, setFrozen] = useState<FrozenCall | null>(null);
   const [busy, setBusy] = useState(false);
   const [wait, setWait] = useState(0);
   if (!access.canSend(call.matchupId)) return null;
 
   const pings = discordPings(s.state, s.privateInfo, call.matchupId);
   const message = discordMessage(pings, content, access.rehearsal);
-  const n = charCount(message);
   const prev = lastSend(s.discord?.sends, call.matchupId, call.callKey);
+  const freeze = () => setFrozen({ content, message, prevId: prev?.id });
+  // New data, an edit or someone else's send since the confirm opened: show it again before sending.
+  const changed = !!frozen && (frozen.message !== message || frozen.prevId !== prev?.id);
+  const frozenPrev = frozen?.prevId ? s.discord?.sends.find((x) => x.id === frozen.prevId) : undefined;
+  const n = frozen ? charCount(frozen.message) : 0;
+  const m = s.state.matchups[call.matchupId];
+  const where = call.callKey.includes(':') ? callScope(call.callKey) : { game: null, half: null };
 
   const send = async () => {
+    if (!frozen) return;
     setBusy(true);
     try {
       await sendWithRetry(
-        async () => s.setDiscord((await s.api.discordSend({ ...call, content, resend: !!prev })).status),
+        async () => s.setDiscord((await s.api.discordSend({ ...call, content: frozen.content, resend: !!frozen.prevId })).status),
         setWait,
       );
-      setOpen(false);
+      setFrozen(null);
       toast.push('success', t('discord.sent'));
     } catch (e) {
       // Someone else sent it meanwhile: the pushed status now shows it; ask again.
@@ -362,30 +380,44 @@ export function DiscordSendButton({ call, content }: { call: DiscordCall; conten
     }
   };
 
+  const title = t('discord.confirmTitle', { label: call.label });
   return (
     <>
-      <button type="button" className="btn-sm" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button type="button" className="btn-sm" aria-expanded={!!frozen} onClick={() => (frozen ? setFrozen(null) : freeze())}>
         {prev ? t('discord.sendAgain') : t('discord.send')}
       </button>
-      {prev && !open && <span className="tag tag-ok">{sentLabel(prev)}</span>}
-      {open && (
-        <div className="discord-confirm stack" role="group" aria-label={t('discord.confirmTitle')}>
-          <strong>{t('discord.confirmTitle')}</strong>
-          {prev && <p className="hint warn">{t('discord.alreadySent', { when: sentLabel(prev) })}</p>}
+      {prev && !frozen && <span className="tag tag-ok">{sentLabel(prev)}</span>}
+      {frozen && (
+        <div className="discord-confirm stack" role="group" aria-label={title}>
+          <strong>{title}</strong>
+          {m && (
+            <div className="small">
+              {matchupPlace(s.state, m, lang)} · <strong>{matchupTitle(s.state, m, lang, t('common.tbd'))}</strong> · <strong>{scopeLabel(where.game, where.half)}</strong>
+            </div>
+          )}
+          {frozenPrev && <p className="hint warn">{t('discord.alreadySent', { when: sentLabel(frozenPrev) })}</p>}
           <div className="small">{t('discord.pings')}</div>
           <PingList pings={pings} />
           <div className="small">{t('discord.message')}</div>
-          <pre className="discord-preview">{message}</pre>
+          <pre className="discord-preview">{frozen.message}</pre>
           <div className={`small ${n > DISCORD_MAX_CHARS ? 'over' : 'muted'}`}>
             {t('texts.countMax', { n, max: DISCORD_MAX_CHARS })}
             {n > DISCORD_MAX_CHARS && <span role="status"> — {t('discord.tooLong')}</span>}
           </div>
+          {changed && (
+            <p className="hint warn" role="status">
+              {t('discord.changedOpen')}{' '}
+              <button type="button" className="btn-sm" onClick={freeze} disabled={busy}>
+                {t('discord.showNew')}
+              </button>
+            </p>
+          )}
           {wait > 0 && <p className="hint" role="status">{t('discord.waiting', { s: wait })}</p>}
           <div className="row">
-            <button type="button" className="btn-primary btn-sm" disabled={busy || n > DISCORD_MAX_CHARS} onClick={send}>
-              {prev ? t('discord.sendAgain') : t('discord.send')}
+            <button type="button" className="btn-primary btn-sm" disabled={busy || changed || n > DISCORD_MAX_CHARS} onClick={send}>
+              {frozen.prevId ? t('discord.sendAgain') : t('discord.send')}
             </button>
-            <button type="button" className="btn-sm btn-ghost" disabled={busy} onClick={() => setOpen(false)}>
+            <button type="button" className="btn-sm btn-ghost" disabled={busy} onClick={() => setFrozen(null)}>
               {t('common.cancel')}
             </button>
           </div>
@@ -405,101 +437,194 @@ export function useDiscordLimit(matchupId: string | null, maxChars?: number): nu
 
 // ---------------- a whole group ----------------
 
-/** Which scope a group send renders each matchup's text at. */
-type GroupScope = 'half' | 'game' | 'matchup';
+/** The set and half chosen for one matchup's call; taken from the suggestion once, then only staff change it. */
+interface RowPick {
+  game: number;
+  half: 0 | 1;
+  source: PickSource;
+}
 
-interface GroupItem {
-  m: Matchup;
+type Skip = '' | 'tbd' | 'empty' | 'tooLong';
+
+/** One matchup's call as it would be sent with a given pick. */
+interface Built {
   call: DiscordCall;
+  game: number | null;
+  half: 0 | 1 | null;
   content: string | null;
+  message: string | null;
   /** Why it can't be sent ('' = it can). */
-  skip: '' | 'tbd' | 'empty' | 'tooLong';
+  skip: Skip;
   prev?: DiscordSend;
   pings: DiscordPings;
 }
 
+interface GroupItem extends Built {
+  m: Matchup;
+  pick: RowPick;
+  /** A newer suggestion than a stale pre-selected one; offered, never applied by itself. */
+  sugg: { game: number; half: 0 | 1; reason: PickSource } | null;
+}
+
+/** A reviewed call: sending posts exactly `content`. */
+interface Reviewed extends Built {
+  matchupId: string;
+  pick: RowPick;
+  content: string;
+  message: string;
+}
+
+const fromSuggestion = (m: Matchup): RowPick => {
+  const g = suggestedGameHalf(m);
+  return { game: g.game, half: g.half, source: g.reason };
+};
+
 /** Organizer/operator: send one participant text for every matchup of a stage or group. */
-export function DiscordGroupSend({ lang, maxChars }: { lang: Lang; maxChars?: number }) {
+export function DiscordGroupSend({ lang: initialLang, maxChars }: { lang: Lang; maxChars?: number }) {
   const { t, lang: uiLang } = useI18n();
   const s = useStream();
   const toast = useToast();
   const access = useDiscordAccess();
   const sentLabel = useSentLabel();
+  const scopeLabel = useGameHalfLabel();
   const formats = participantFormats(s.privateInfo?.event);
   const [stageId, setStageId] = useState('');
   const [groupId, setGroupId] = useState('');
   const [formatId, setFormatId] = useState(formats[0]?.id ?? '');
-  const [scopeKind, setScopeKind] = useState<GroupScope>('half');
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [confirming, setConfirming] = useState(false);
+  const [lang, setLang] = useState<Lang>(initialLang);
+  const [picks, setPicks] = useState<Record<string, RowPick>>({});
+  /** Ticks staff set; a row without one is ticked when sendable and not sent yet. */
+  const [ticks, setTicks] = useState<Record<string, boolean>>({});
+  const [bulk, setBulk] = useState<{ game: number; half: 0 | 1 }>({ game: 0, half: 0 });
+  const [review, setReview] = useState<{ at: number; items: Reviewed[] } | null>(null);
   const [progress, setProgress] = useState<{ i: number; n: number; wait: number } | null>(null);
   const stopRef = useRef(false);
   const groupLabel = useId();
   const formatLabel = useId();
-  const scopeLabel = useId();
+  const langLabel = useId();
 
   const format: TextFormat | undefined = formats.find((f) => f.id === formatId) ?? formats[0];
+  const level = format?.level ?? 'matchup';
   const groups = stageId ? groupsOfStage(s.state, stageId) : [];
   const rehearsal = !!s.state.config.sandbox;
+  const matchups = useMemo(
+    () => (stageId ? sortedMatchups(s.state, stageId).filter((m) => !groupId || m.groupId === groupId) : []),
+    [s.version, stageId, groupId],
+  );
+
+  // Take each matchup's suggestion once, when it first shows up; it never moves by itself afterwards.
+  const ids = matchups.map((m) => m.id).join('|');
+  useEffect(() => {
+    if (matchups.every((m) => picks[m.id])) return;
+    setPicks((p) => {
+      const next = { ...p };
+      for (const m of matchups) next[m.id] ??= fromSuggestion(m);
+      return next;
+    });
+  }, [ids]);
+
+  const selKey = `${stageId}|${groupId}|${format?.id}|${lang}`;
+  useEffect(() => setTicks({}), [selKey]);
+
+  const build = (m: Matchup, p: RowPick, viewTs: number): Built => {
+    const game = level === 'matchup' ? null : p.game;
+    const half = level === 'half' ? p.half : null;
+    const call = { matchupId: m.id, callKey: discordCallKey(format!.id, game, half), label: text(format!.name, uiLang) };
+    const pings = discordPings(s.state, s.privateInfo, m.id);
+    const prev = lastSend(s.discord?.sends, m.id, call.callKey);
+    const none = { call, game, half, content: null, message: null, prev, pings };
+    if (pings.teams.length < 2) return { ...none, skip: 'tbd' };
+    const gen = renderTextFormat(s.state, format!, { matchupId: m.id, game, half }, lang, 'participant', {
+      viewTs,
+      privateEvent: s.privateInfo?.event,
+      privateMatchup: s.privateInfo?.matchups[m.id],
+    });
+    if (!gen || !gen.text.trim()) return { ...none, skip: 'empty' };
+    const room = discordRoom(pings, rehearsal);
+    const content = fitText(gen, maxChars === undefined ? room : Math.min(maxChars, room));
+    return { ...none, content, message: discordMessage(pings, content, rehearsal), skip: charCount(content) > room ? 'tooLong' : '' };
+  };
 
   const items: GroupItem[] = useMemo(() => {
-    if (!format || !stageId) return [];
-    return sortedMatchups(s.state, stageId)
-      .filter((m) => !groupId || m.groupId === groupId)
-      .map((m): GroupItem => {
-        const now = currentGameHalf(m);
-        const game = scopeKind === 'matchup' ? null : now.game;
-        const half = scopeKind === 'half' ? now.half : null;
-        const call = { matchupId: m.id, callKey: discordCallKey(format.id, game, half), label: text(format.name, uiLang) };
-        const pings = discordPings(s.state, s.privateInfo, m.id);
-        const prev = lastSend(s.discord?.sends, m.id, call.callKey);
-        if (pings.teams.length < 2) return { m, call, content: null, skip: 'tbd', prev, pings };
-        const gen = renderTextFormat(s.state, format, { matchupId: m.id, game, half }, lang, 'participant', {
-          viewTs: s.serverNow(),
-          privateEvent: s.privateInfo?.event,
-          privateMatchup: s.privateInfo?.matchups[m.id],
-        });
-        if (!gen || !gen.text.trim()) return { m, call, content: null, skip: 'empty', prev, pings };
-        const room = discordRoom(pings, rehearsal);
-        const content = fitText(gen, maxChars === undefined ? room : Math.min(maxChars, room));
-        return { m, call, content, skip: charCount(content) > room ? 'tooLong' : '', prev, pings };
-      });
-  }, [s.version, s.privateInfo, s.discord, format, scopeKind, stageId, groupId, lang, uiLang, maxChars, rehearsal]);
+    if (!format) return [];
+    const now = s.serverNow();
+    return matchups.map((m): GroupItem => {
+      const pick = picks[m.id] ?? fromSuggestion(m);
+      let sugg: GroupItem['sugg'] = null;
+      if (pick.source !== 'chosen' && level !== 'matchup') {
+        const g = suggestedGameHalf(m);
+        if (g.game !== pick.game || (level === 'half' && g.half !== pick.half)) sugg = g;
+      }
+      return { ...build(m, pick, now), m, pick, sugg };
+    });
+  }, [s.version, s.privateInfo, s.discord, matchups, picks, format, level, lang, uiLang, maxChars, rehearsal]);
 
-  // Default selection: every sendable call not sent yet.
-  const selKey = `${stageId}|${groupId}|${format?.id}|${scopeKind}|${lang}`;
-  useEffect(() => {
-    setPicked(new Set(items.filter((x) => !x.skip && !x.prev).map((x) => x.m.id)));
-    setConfirming(false);
-  }, [selKey]);
+  // After review: rebuild each reviewed call as it was reviewed; any difference blocks sending.
+  const changed: Set<string> = useMemo(() => {
+    const out = new Set<string>();
+    if (!review || progress) return out;
+    for (const x of review.items) {
+      const m = s.state.matchups[x.matchupId];
+      const b = m && build(m, x.pick, review.at);
+      if (!b || b.skip || b.message !== x.message || b.prev?.id !== x.prev?.id) out.add(x.matchupId);
+    }
+    return out;
+  }, [review, progress, s.version, s.privateInfo, s.discord, maxChars]);
 
   if (!access.connected || !(s.me?.role === 'organizer' || s.me?.role === 'operator')) return null;
 
-  const chosen = items.filter((x) => !x.skip && picked.has(x.m.id));
-  const toggle = (id: string, on: boolean) => {
-    const next = new Set(picked);
-    if (on) next.add(id);
-    else next.delete(id);
-    setPicked(next);
+  const ticked = (x: GroupItem) => !x.skip && (ticks[x.m.id] ?? !x.prev);
+  const chosen = items.filter(ticked);
+  const setTick = (id: string, on: boolean) => setTicks((p) => ({ ...p, [id]: on }));
+  /** Change picks; those rows' ticks go back to the default for their new call. */
+  const repick = (next: Record<string, RowPick>) => {
+    setPicks((p) => ({ ...p, ...next }));
+    setTicks((p) => Object.fromEntries(Object.entries(p).filter(([id]) => !(id in next))));
   };
-  const where = (m: Matchup) => `${matchupContext(s.state, m, uiLang)} · ${shortMatchupLabel(s.state, m, uiLang)} ${matchupTitle(s.state, m, uiLang, t('common.tbd'))}`;
+  const place = (m: Matchup) => matchupPlace(s.state, m, uiLang);
+  const title = (m: Matchup) => matchupTitle(s.state, m, uiLang, t('common.tbd'));
+  const maxGames = Math.max(1, ...items.map((x) => x.m.games.length));
+
+  const applyAll = () => {
+    const next: Record<string, RowPick> = {};
+    let missing = 0;
+    for (const x of items) {
+      if (x.m.games[bulk.game]) next[x.m.id] = { game: bulk.game, half: level === 'half' ? bulk.half : x.pick.half, source: 'chosen' };
+      else missing++;
+    }
+    repick(next);
+    if (missing) toast.push('info', t('discord.noSuchSet', { n: missing, set: t('input.game', { n: bulk.game + 1 }) }));
+  };
+  const suggestAll = () => repick(Object.fromEntries(items.map((x) => [x.m.id, fromSuggestion(x.m)])));
+
+  const startReview = () => {
+    const at = s.serverNow();
+    const reviewed: Reviewed[] = [];
+    for (const x of chosen) {
+      const b = build(x.m, x.pick, at);
+      if (!b.skip && b.content && b.message) reviewed.push({ ...b, content: b.content, message: b.message, matchupId: x.m.id, pick: x.pick });
+    }
+    setReview({ at, items: reviewed });
+  };
 
   const run = async () => {
+    if (!review) return;
     stopRef.current = false;
     let sent = 0;
     try {
-      for (const [i, x] of chosen.entries()) {
+      for (const [i, x] of review.items.entries()) {
         if (stopRef.current) break;
-        setProgress({ i: i + 1, n: chosen.length, wait: 0 });
+        setProgress({ i: i + 1, n: review.items.length, wait: 0 });
         try {
           await sendWithRetry(
-            async () => s.setDiscord((await s.api.discordSend({ ...x.call, content: x.content!, resend: !!x.prev })).status),
-            (wait) => setProgress({ i: i + 1, n: chosen.length, wait }),
+            async () => s.setDiscord((await s.api.discordSend({ ...x.call, content: x.content, resend: !!x.prev })).status),
+            (wait) => setProgress({ i: i + 1, n: review.items.length, wait }),
             () => stopRef.current,
           );
           sent++;
         } catch (e) {
-          toast.push('error', t('discord.stoppedAt', { m: where(x.m), n: sent }));
+          const m = s.state.matchups[x.matchupId];
+          toast.push('error', t('discord.stoppedAt', { m: m ? `${place(m)} · ${title(m)}` : x.matchupId, n: sent }));
           toast.error(e);
           return;
         }
@@ -507,99 +632,206 @@ export function DiscordGroupSend({ lang, maxChars }: { lang: Lang; maxChars?: nu
       toast.push('success', t('discord.sentN', { n: sent }));
     } finally {
       setProgress(null);
-      setConfirming(false);
+      setReview(null);
     }
   };
 
+  const locked = !!review || !!progress;
   return (
     <section className="card stack">
       <h3>{t('discord.groupTitle')}</h3>
       <p className="hint">{t('discord.groupHint')}</p>
-      <div className="row wrap">
-        <StagePicker state={s.state} value={stageId} onChange={setStageId} />
-        {groups.length > 0 && (
+      <fieldset className="plain-fieldset" disabled={locked}>
+        <div className="row wrap">
+          <StagePicker state={s.state} value={stageId} onChange={setStageId} />
+          {groups.length > 0 && (
+            <label className="field">
+              <span id={groupLabel}>{t('common.group')}</span>
+              <select aria-labelledby={groupLabel} value={groupId} onChange={(e) => setGroupId(e.target.value)}>
+                <option value="">{t('texts.allGroups')}</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {text(g.label, uiLang)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="field">
-            <span id={groupLabel}>{t('common.group')}</span>
-            <select aria-labelledby={groupLabel} value={groupId} onChange={(e) => setGroupId(e.target.value)}>
-              <option value="">{t('texts.allGroups')}</option>
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {text(g.label, uiLang)}
+            <span id={formatLabel}>{t('discord.text')}</span>
+            <select aria-labelledby={formatLabel} value={format?.id ?? ''} onChange={(e) => setFormatId(e.target.value)}>
+              {formats.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {text(f.name, uiLang)}
                 </option>
               ))}
             </select>
           </label>
-        )}
-        <label className="field">
-          <span id={formatLabel}>{t('discord.text')}</span>
-          <select aria-labelledby={formatLabel} value={format?.id ?? ''} onChange={(e) => setFormatId(e.target.value)}>
-            {formats.map((f) => (
-              <option key={f.id} value={f.id}>
-                {text(f.name, uiLang)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          <span id={scopeLabel}>{t('discord.scope')}</span>
-          <select aria-labelledby={scopeLabel} value={scopeKind} onChange={(e) => setScopeKind(e.target.value as GroupScope)}>
-            <option value="half">{t('discord.scope.half')}</option>
-            <option value="game">{t('discord.scope.game')}</option>
-            <option value="matchup">{t('discord.scope.matchup')}</option>
-          </select>
-        </label>
-      </div>
-      {items.length === 0 ? (
-        <p className="hint">{t('texts.noMatchupsHere')}</p>
-      ) : (
-        <ul className="discord-group">
-          {items.map((x) => (
-            <li key={x.m.id}>
-              <label className="check">
-                <input type="checkbox" disabled={!!x.skip || !!progress} checked={!x.skip && picked.has(x.m.id)} onChange={(e) => toggle(x.m.id, e.target.checked)} />
-                {where(x.m)}
-              </label>{' '}
-              {x.skip && <span className="tag tag-warn">{t(`discord.skip.${x.skip}`)}</span>}
-              {x.prev && <span className="tag tag-ok">{sentLabel(x.prev)}</span>}
-              {!x.skip && x.pings.teams.some((tp) => !tp.mentions.length) && <span className="tag tag-warn">{t('discord.someNoMentions')}</span>}
-              {confirming && !x.skip && picked.has(x.m.id) && (
-                <details className="small">
-                  <summary>{t('discord.message')}</summary>
-                  <PingList pings={x.pings} />
-                  <pre className="discord-preview">{discordMessage(x.pings, x.content!, rehearsal)}</pre>
-                </details>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {progress ? (
-        <div className="row" role="status">
-          <span>{progress.wait > 0 ? t('discord.waiting', { s: progress.wait }) : t('discord.progress', { i: progress.i, n: progress.n })}</span>
-          <button type="button" className="btn-sm btn-danger" onClick={() => (stopRef.current = true)}>
-            {t('discord.stop')}
-          </button>
-        </div>
-      ) : confirming ? (
-        <div className="discord-confirm stack">
-          <strong>{t('discord.confirmGroup', { n: chosen.length })}</strong>
-          {chosen.some((x) => x.prev) && <p className="hint warn">{t('discord.groupResend', { n: chosen.filter((x) => x.prev).length })}</p>}
-          {rehearsal && <p className="hint">{t('discord.rehearsalNoPing')}</p>}
-          <div className="row">
-            <button type="button" className="btn-primary btn-sm" disabled={!chosen.length} onClick={run}>
-              {t('discord.sendN', { n: chosen.length })}
-            </button>
-            <button type="button" className="btn-sm btn-ghost" onClick={() => setConfirming(false)}>
-              {t('common.cancel')}
-            </button>
+          <div className="field">
+            <span id={langLabel}>{t('texts.lang')}</span>
+            <div className="seg" role="group" aria-labelledby={langLabel}>
+              {LANGS.map((l) => (
+                <button key={l} type="button" className={lang === l ? 'on' : ''} aria-pressed={lang === l} onClick={() => setLang(l)}>
+                  {l === 'en' ? 'EN' : '日本語'}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
-      ) : (
-        <div className="row">
-          <button type="button" className="btn-sm" disabled={!chosen.length} onClick={() => setConfirming(true)}>
-            {t('discord.reviewN', { n: chosen.length })}
-          </button>
+        {format && <p className="hint">{t(`discord.level.${level}`)}</p>}
+        {format && level !== 'matchup' && items.length > 0 && (
+          <>
+            <p className="hint">{t('pick.hint')}</p>
+            <div className="row wrap tight-row">
+              <span className="small">{t('discord.setAll')}</span>
+              <select aria-label={`${t('discord.setAll')}: ${t('texts.game')}`} value={bulk.game} onChange={(e) => setBulk({ ...bulk, game: Number(e.target.value) })}>
+                {Array.from({ length: maxGames }, (_, i) => (
+                  <option key={i} value={i}>
+                    {t('input.game', { n: i + 1 })}
+                  </option>
+                ))}
+              </select>
+              {level === 'half' && (
+                <select aria-label={`${t('discord.setAll')}: ${t('texts.half')}`} value={bulk.half} onChange={(e) => setBulk({ ...bulk, half: Number(e.target.value) as 0 | 1 })}>
+                  <option value={0}>{t('input.half', { n: 1 })}</option>
+                  <option value={1}>{t('input.half', { n: 2 })}</option>
+                </select>
+              )}
+              <button type="button" className="btn-sm" onClick={applyAll}>
+                {t('common.apply')}
+              </button>
+              <button type="button" className="btn-sm btn-ghost" onClick={suggestAll}>
+                {t('discord.useSuggestions')}
+              </button>
+            </div>
+          </>
+        )}
+      </fieldset>
+
+      {review ? (
+        <div className="discord-confirm stack">
+          <strong>{t('discord.confirmGroup', { n: review.items.length })}</strong>
+          {review.items.some((x) => x.prev) && <p className="hint warn">{t('discord.groupResend', { n: review.items.filter((x) => x.prev).length })}</p>}
+          {rehearsal && <p className="hint">{t('discord.rehearsalNoPing')}</p>}
+          <ol className="discord-review">
+            {review.items.map((x) => {
+              const m = s.state.matchups[x.matchupId];
+              return (
+                <li key={x.matchupId} className="stack">
+                  <div>
+                    {m ? place(m) : x.matchupId}
+                    {m && (
+                      <>
+                        {' · '}
+                        <strong>{title(m)}</strong>
+                      </>
+                    )}
+                    {' · '}
+                    <strong>{scopeLabel(x.game, x.half)}</strong>
+                    {x.prev && <span className="tag tag-warn">{sentLabel(x.prev)}</span>}
+                    {changed.has(x.matchupId) && <span className="tag tag-danger">{t('discord.changed')}</span>}
+                  </div>
+                  <PingList pings={x.pings} />
+                  <pre className="discord-preview">{x.message}</pre>
+                </li>
+              );
+            })}
+          </ol>
+          {progress ? (
+            <div className="row" role="status">
+              <span>{progress.wait > 0 ? t('discord.waiting', { s: progress.wait }) : t('discord.progress', { i: progress.i, n: progress.n })}</span>
+              <button type="button" className="btn-sm btn-danger" onClick={() => (stopRef.current = true)}>
+                {t('discord.stop')}
+              </button>
+            </div>
+          ) : (
+            <>
+              {changed.size > 0 && (
+                <p className="hint warn" role="status">
+                  {t('discord.changedN', { n: changed.size })}
+                </p>
+              )}
+              <div className="row wrap">
+                <button type="button" className="btn-primary btn-sm" disabled={!review.items.length || changed.size > 0} onClick={run}>
+                  {t('discord.sendN', { n: review.items.length })}
+                </button>
+                {changed.size > 0 && (
+                  <button type="button" className="btn-sm" onClick={startReview}>
+                    {t('discord.reviewAgain')}
+                  </button>
+                )}
+                <button type="button" className="btn-sm btn-ghost" onClick={() => setReview(null)}>
+                  {t('discord.backToList')}
+                </button>
+              </div>
+            </>
+          )}
         </div>
+      ) : items.length === 0 ? (
+        <p className="hint">{t('texts.noMatchupsHere')}</p>
+      ) : (
+        <>
+          <ul className="discord-group">
+            {items.map((x) => (
+              <li key={x.m.id} className="discord-row">
+                <label className="check">
+                  <input type="checkbox" disabled={!!x.skip} checked={ticked(x)} onChange={(e) => setTick(x.m.id, e.target.checked)} />
+                  <span className="discord-row-name">
+                    <span className="small muted">{place(x.m)}</span>
+                    <strong>{title(x.m)}</strong>
+                  </span>
+                </label>
+                <div className="row wrap tight-row">
+                  {level !== 'matchup' && (
+                    <select
+                      aria-label={`${t('texts.game')}: ${place(x.m)}`}
+                      value={x.pick.game}
+                      onChange={(e) => repick({ [x.m.id]: { ...x.pick, game: Number(e.target.value), source: 'chosen' } })}
+                    >
+                      {x.m.games.map((_, i) => (
+                        <option key={i} value={i}>
+                          {t('input.game', { n: i + 1 })}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {level === 'half' && (
+                    <select
+                      aria-label={`${t('texts.half')}: ${place(x.m)}`}
+                      value={x.pick.half}
+                      onChange={(e) => repick({ [x.m.id]: { ...x.pick, half: Number(e.target.value) as 0 | 1, source: 'chosen' } })}
+                    >
+                      <option value={0}>{t('input.half', { n: 1 })}</option>
+                      <option value={1}>{t('input.half', { n: 2 })}</option>
+                    </select>
+                  )}
+                  {level !== 'matchup' && <PickTag source={x.pick.source} />}
+                  {x.skip && <span className="tag tag-warn">{t(`discord.skip.${x.skip}`)}</span>}
+                  {x.prev && <span className="tag tag-ok">{sentLabel(x.prev)}</span>}
+                  {!x.skip && x.pings.teams.some((tp) => !tp.mentions.length) && <span className="tag tag-warn">{t('discord.someNoMentions')}</span>}
+                  {x.sugg && (
+                    <PickNow
+                      game={x.sugg.game}
+                      half={level === 'half' ? x.sugg.half : null}
+                      onUse={() => repick({ [x.m.id]: { game: x.sugg!.game, half: x.sugg!.half, source: x.sugg!.reason } })}
+                    />
+                  )}
+                </div>
+                {x.message && (
+                  <details className="small">
+                    <summary>{t('discord.message')}</summary>
+                    <pre className="discord-preview">{x.message}</pre>
+                  </details>
+                )}
+              </li>
+            ))}
+          </ul>
+          <div className="row">
+            <button type="button" className="btn-sm" disabled={!chosen.length} onClick={startReview}>
+              {t('discord.reviewN', { n: chosen.length })}
+            </button>
+          </div>
+        </>
       )}
     </section>
   );

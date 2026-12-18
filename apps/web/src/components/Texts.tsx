@@ -3,13 +3,13 @@ import {
   audienceFormats,
   canConfigure,
   charCount,
-  currentGameHalf,
   discordCallKey,
   fitText,
   LANGS,
   participantFormats,
   renderTextFormat,
   sortedMatchups,
+  suggestedGameHalf,
   text,
   type GeneratedText,
   type I18nText,
@@ -28,6 +28,7 @@ import { CopyButton, Empty, Field } from './common';
 import { MatchupPicker } from './MatchupPicker';
 import { TextFormatsEditor } from './TextFormatEditor';
 import { DiscordGroupSend, DiscordSendButton, DiscordSettings, useDiscordLimit, type DiscordCall } from './Discord';
+import { PickNow, PickTag, type PickSource } from './PickTag';
 
 // ---------------- max characters (persisted per browser) ----------------
 
@@ -190,14 +191,19 @@ export interface TextScope {
   /** null = whole game. */
   half: 0 | 1 | null;
   lang: Lang;
+  /** Where game/half came from: a suggestion (with its reason) or staff's own choice. */
+  pick?: PickSource;
 }
 
-/** Scope defaulting to the matchup's current (or on-air) game and half. */
+/**
+ * Scope pre-selecting the matchup's suggested (on-air, else current) game and half. It is taken once:
+ * the scope never moves by itself afterwards.
+ */
 export function defaultScope(state: TournamentState, matchupId: string | null, lang: Lang): TextScope {
   const m = matchupId ? state.matchups[matchupId] : undefined;
   if (!m) return { matchupId, game: null, half: null, lang };
-  const now = currentGameHalf(m);
-  return { matchupId, game: now.game, half: now.half, lang };
+  const now = suggestedGameHalf(m);
+  return { matchupId, game: now.game, half: now.half, lang, pick: now.reason };
 }
 
 export function ScopePicker({
@@ -214,6 +220,9 @@ export function ScopePicker({
   const { t, lang } = useI18n();
   const langLabel = useId();
   const m = scope.matchupId ? state.matchups[scope.matchupId] : undefined;
+  // A pre-selected suggestion that no longer matches is offered, never applied by itself.
+  const now = m && scope.pick && scope.pick !== 'chosen' ? suggestedGameHalf(m) : null;
+  const sugg = now && (now.game !== scope.game || now.half !== scope.half) ? now : null;
   return (
     <div className="stack">
       {pickMatchup && <MatchupPicker state={state} value={scope.matchupId} onChange={(id) => onChange(defaultScope(state, id, scope.lang))} />}
@@ -222,7 +231,9 @@ export function ScopePicker({
           <select
             value={scope.game ?? ''}
             disabled={!m}
-            onChange={(e) => onChange({ ...scope, game: e.target.value === '' ? null : Number(e.target.value), half: e.target.value === '' ? null : scope.half })}
+            onChange={(e) =>
+              onChange({ ...scope, game: e.target.value === '' ? null : Number(e.target.value), half: e.target.value === '' ? null : scope.half, pick: 'chosen' })
+            }
           >
             <option value="">{t('texts.wholeMatchup')}</option>
             {m?.games.map((_, i) => (
@@ -236,13 +247,19 @@ export function ScopePicker({
           <select
             value={scope.half ?? ''}
             disabled={!m || scope.game === null}
-            onChange={(e) => onChange({ ...scope, half: e.target.value === '' ? null : (Number(e.target.value) as 0 | 1) })}
+            onChange={(e) => onChange({ ...scope, half: e.target.value === '' ? null : (Number(e.target.value) as 0 | 1), pick: 'chosen' })}
           >
             <option value="">{t('texts.wholeGame')}</option>
             <option value={0}>{t('input.half', { n: 1 })}</option>
             <option value={1}>{t('input.half', { n: 2 })}</option>
           </select>
         </Field>
+        {m && scope.game !== null && scope.pick && (
+          <div className="field pick-field">
+            <span aria-hidden="true">&nbsp;</span>
+            <PickTag source={scope.pick} />
+          </div>
+        )}
         <div className="field">
           <span id={langLabel}>{t('texts.lang')}</span>
           <div className="seg" role="group" aria-labelledby={langLabel}>
@@ -254,6 +271,11 @@ export function ScopePicker({
           </div>
         </div>
       </div>
+      {sugg && (
+        <div className="row wrap tight-row">
+          <PickNow game={sugg.game} half={sugg.half} onUse={() => onChange({ ...scope, game: sugg.game, half: sugg.half, pick: sugg.reason })} />
+        </div>
+      )}
     </div>
   );
 }

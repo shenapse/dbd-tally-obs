@@ -443,3 +443,11 @@ fieldset.plain-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; displa
 .fmt-problems { margin: 0.2rem 0 0; padding-left: 1.1rem; color: #fca5a5; }
 .fmt-preview-text { white-space: pre-wrap; word-break: break-word; margin: 0; padding: 0.5rem 0.6rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg, transparent); font-size: 0.9rem; }
 .fmt-help ul { margin: 0.4rem 0 0; padding-left: 1.2rem; }
+/* Discord calls: where a set/half came from, and the per-matchup rows of a group send. */
+.tag-suggest { border-style: dashed; color: var(--text, #e5e7eb); }
+.pick-field { justify-content: flex-end; }
+.pick-now { display: inline-flex; align-items: center; gap: 0.35rem; color: #fde68a; }
+.discord-row { display: flex; flex-direction: column; gap: 0.3rem; padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
+.discord-row-name { display: flex; flex-direction: column; line-height: 1.25; }
+.discord-review { margin: 0; padding-left: 1.3rem; display: flex; flex-direction: column; gap: 0.8rem; }
+.discord-review .tag { margin-left: 0.35rem; }
