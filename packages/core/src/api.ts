@@ -10,6 +10,7 @@
 //   DELETE /api/admin/events/:id         Bearer ADMIN_KEY  → DeleteEventResponse   soft delete (grace period)
 //   POST /api/admin/events/:id/restore   Bearer ADMIN_KEY  → { restored: string[] }  undo a delete in the grace period
 //   POST /api/admin/events/:id/purge     Bearer ADMIN_KEY  → { purged: string[] }    wipe a deleted event now
+//   GET  /api/admin/events/:id/activity  Bearer ADMIN_KEY  → AdminActivityResponse   (?limit=1..50, default 10)
 // Event (Bearer link token):
 //   GET    /api/e/:id/me                 → MeResponse
 //   GET    /api/e/:id/log?after=N[&delay=ms]  → LogResponse   (delay param only for role 'api'; ≥ link minimum)
@@ -103,6 +104,20 @@ export interface DeleteEventResponse {
   purgeAt: number;
 }
 
+/** Admin: an event's latest log entries, for a quick look at what happened last. */
+export interface AdminActivityResponse {
+  /** Latest entries, newest first. */
+  entries: LogEntry[];
+  /** Entries that `entries` refer to (targets of revokes) and that are not in `entries`. */
+  related: LogEntry[];
+  /** Total entries in the log. */
+  total: number;
+  actors: ActorInfo[];
+  /** Head state, for names in descriptions. */
+  state: TournamentState;
+}
+export const ADMIN_ACTIVITY_DEFAULT = 10;
+export const ADMIN_ACTIVITY_MAX = 50;
 
 export interface CreateEventRequest {
   name: I18nText;

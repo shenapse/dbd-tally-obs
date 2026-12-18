@@ -38,6 +38,7 @@ import {
   revokeIndex,
   validateAgainstState,
   type ActorsResponse,
+  type AdminActivityResponse,
   type ApiError,
   type CasterResponse,
   type CasterState,
@@ -684,6 +685,27 @@ export class EventRoom extends DurableObject<Env> {
     if (this.purged || !this.meta('eventId')) return false;
     this.sql.exec('DELETE FROM meta WHERE key = ?', 'deletedAt');
     return true;
+  }
+
+  /** Admin: the latest log entries with what is needed to describe them. Works on deleted rooms too. */
+  async activity(limit: number): Promise<RpcResult<AdminActivityResponse>> {
+    return this.rpc(async () => {
+      if (this.purged || !this.meta('eventId')) fail(404, 'unknown_event');
+      const p = this.projector();
+      const entries = p.entries.slice(-limit).reverse();
+      const have = new Set(entries.map((e) => e.seq));
+      const related: LogEntry[] = [];
+      for (const e of entries) {
+        if (e.type !== 'revoke' || have.has(e.payload.seq)) continue;
+        const target = p.bySeq(e.payload.seq);
+        if (target) {
+          have.add(target.seq);
+          related.push(target);
+        }
+      }
+      const actors = [...this.links().values()].map((l) => ({ linkId: l.id, role: l.role, label: l.label }));
+      return { entries, related, total: p.entries.length, actors, state: p.state };
+    });
   }
 
   /** Expired sandbox or deleted event: close every socket and wipe all storage (log, links, alarm). */

@@ -1,5 +1,7 @@
 import { Hono, type Context } from 'hono';
 import {
+  ADMIN_ACTIVITY_DEFAULT,
+  ADMIN_ACTIVITY_MAX,
   DELETE_GRACE_MS,
   DeleteEventRequestSchema,
   EVENT_ID_RE,
@@ -9,6 +11,7 @@ import {
   configSeedEvents,
   randomHex,
   type ApiError,
+  type AdminActivityResponse,
   type CreateEventResponse,
   type DeleteEventResponse,
   type DeletedBy,
@@ -288,6 +291,18 @@ app.post('/api/admin/events/:eventId/purge', async (c) => {
   const purged = await purgeDeleted(c.env, id);
   if (!purged.includes(id)) return c.json({ error: 'internal_error' } satisfies ApiError, 500);
   return c.json({ purged });
+});
+
+app.get('/api/admin/events/:eventId/activity', async (c) => {
+  const id = c.req.param('eventId');
+  const row = await registryRow(c, id);
+  if (row instanceof Response) return row;
+  const n = Number(c.req.query('limit') ?? ADMIN_ACTIVITY_DEFAULT);
+  const limit = Number.isInteger(n) ? Math.min(ADMIN_ACTIVITY_MAX, Math.max(1, n)) : ADMIN_ACTIVITY_DEFAULT;
+  const r = unwrap(c, await roomFor(c.env, id).activity(limit));
+  if (r.res) return r.res;
+  // RPC typing flattens tuples; the value is a structured clone of AdminActivityResponse.
+  return c.json(r.value as unknown as AdminActivityResponse);
 });
 
 // Import an export file as a new event. The body is streamed to the new room (it may be larger

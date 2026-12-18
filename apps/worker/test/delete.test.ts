@@ -1,14 +1,16 @@
 import { createExecutionContext, createScheduledController, env, runInDurableObject, waitOnExecutionContext } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { DELETE_GRACE_MS, type RegistryEntry, type RehearsalResponse } from '@dto/core';
+import { DELETE_GRACE_MS, type AdminActivityResponse, type RegistryEntry, type RehearsalResponse } from '@dto/core';
 import worker from '../src/index';
-import { ADMIN_KEY, client, createEvent, createLink, openSocket, req, room } from './helpers';
+import { ADMIN_KEY, client, createEvent, createLink, inc, openSocket, req, room, setupMatchup } from './helpers';
 
 const admin = {
   list: () => req<{ events: RegistryEntry[] }>('/api/admin/events', { token: ADMIN_KEY }),
   del: (id: string) => req(`/api/admin/events/${id}`, { method: 'DELETE', token: ADMIN_KEY }),
   restore: (id: string) => req(`/api/admin/events/${id}/restore`, { method: 'POST', token: ADMIN_KEY }),
   purge: (id: string) => req(`/api/admin/events/${id}/purge`, { method: 'POST', token: ADMIN_KEY }),
+  activity: (id: string, limit?: number) =>
+    req<AdminActivityResponse>(`/api/admin/events/${id}/activity${limit ? `?limit=${limit}` : ''}`, { token: ADMIN_KEY }),
 };
 
 const orgDelete = (eventId: string, token: string, name: unknown) =>
@@ -163,5 +165,35 @@ describe('admin delete, restore and purge', () => {
     expect(await entry(ev.eventId)).toBeDefined();
     await runCron(d.body.deletedAt + DELETE_GRACE_MS + 60_000);
     expect(await entry(ev.eventId)).toBeUndefined();
+  });
+});
+
+describe('admin activity', () => {
+  it('returns the latest entries newest first, with actors, revoke targets and head state', async () => {
+    const ev = await createEvent();
+    await setupMatchup(ev.eventId, ev.organizer.token);
+    const op = await createLink(ev.eventId, ev.organizer.token, 'operator');
+    const org = client(ev.eventId, ev.organizer.token);
+    const first = await org.append(inc(1));
+    expect(first.status).toBe(200);
+    for (let i = 0; i < 4; i++) expect((await org.append(inc(1))).status).toBe(200);
+    expect((await client(ev.eventId, op.token).append(inc(-2))).status).toBe(200);
+    expect((await org.append({ type: 'revoke', payload: { seq: first.body.entries[0].seq } })).status).toBe(200);
+
+    const r = await admin.activity(ev.eventId, 3);
+    expect(r.status).toBe(200);
+    expect(r.body.entries).toHaveLength(3);
+    expect(r.body.entries[0]!.type).toBe('revoke');
+    expect(r.body.entries[0]!.seq).toBeGreaterThan(r.body.entries[1]!.seq);
+    expect(r.body.related.map((e) => e.seq)).toEqual([first.body.entries[0].seq]);
+    expect(r.body.total).toBe(r.body.entries[0]!.seq);
+    expect(r.body.actors).toEqual(expect.arrayContaining([{ linkId: op.link.id, role: 'operator', label: 'operator link' }]));
+    expect(r.body.state.matchups.m1).toBeDefined();
+    expect(JSON.stringify(r.body)).not.toMatch(/[a-f0-9]{64}/);
+
+    expect((await admin.activity(ev.eventId)).body.entries).toHaveLength(10);
+    // Still readable while deleted.
+    await admin.del(ev.eventId);
+    expect((await admin.activity(ev.eventId, 1)).status).toBe(200);
   });
 });
