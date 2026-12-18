@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { groupsOfStage, matchupContext, newId, sortedMatchups, sortedStages, text, type MatchupConfig, type Slot } from '@dto/core';
 import { useI18n } from '../../i18n';
-import { cleanI18n, shortMatchupLabel, sideName } from '../../lib/format';
+import { cleanI18n, matchupPlace, shortMatchupLabel, sideName } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
 import { Empty, Field, I18nTextField } from '../../components/common';
 import { FirstKiller, PickerRuleNotice } from '../../components/FirstKiller';
@@ -242,7 +242,7 @@ function SlotEditor({ label, slot, selfId, onChange }: { label: string; slot: Sl
             <select aria-label={`${label}: ${t('a11y.fromMatchup')}`} value={slot.matchupId} onChange={(e) => onChange({ ...slot, matchupId: e.target.value })}>
               {others.map((x) => (
                 <option key={x.id} value={x.id}>
-                  {matchupContext(s.state, x, lang)} · {shortMatchupLabel(s.state, x, lang)}
+                  {matchupPlace(s.state, x, lang)}
                 </option>
               ))}
             </select>

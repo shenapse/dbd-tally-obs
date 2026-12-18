@@ -42,6 +42,8 @@ export const ja: Record<MessageKey, string> = {
   'common.team': 'チーム',
   'common.teams': 'チーム',
   'common.round': 'ラウンド',
+  'label.round': 'ラウンド{n}',
+  'label.match': '対戦{n}',
   'common.draw': '引き分け',
   'common.winner': '勝者',
   'common.score': 'スコア',
