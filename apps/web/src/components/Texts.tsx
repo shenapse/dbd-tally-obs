@@ -4,6 +4,7 @@ import {
   canConfigure,
   charCount,
   currentGameHalf,
+  discordCallKey,
   fitText,
   LANGS,
   participantFormats,
@@ -26,6 +27,7 @@ import { useToast } from '../lib/toast';
 import { CopyButton, Empty, Field } from './common';
 import { MatchupPicker } from './MatchupPicker';
 import { TextFormatsEditor } from './TextFormatEditor';
+import { DiscordGroupSend, DiscordSendButton, DiscordSettings, useDiscordLimit, type DiscordCall } from './Discord';
 
 // ---------------- max characters (persisted per browser) ----------------
 
@@ -100,12 +102,15 @@ export function GeneratedBox({
   maxChars,
   rows = 3,
   emptyHint,
+  discord,
 }: {
   label: string;
   gen: GeneratedText | string | null;
   maxChars?: number;
   rows?: number;
   emptyHint?: string;
+  /** Participant texts: offer "Send to Discord" for this call. */
+  discord?: DiscordCall;
 }) {
   const { t } = useI18n();
   const id = useId();
@@ -167,6 +172,11 @@ export function GeneratedBox({
         {over > 0 && <span role="status"> — {t('texts.over', { n: over })}</span>}
         {edited && <span className="muted"> · {t('texts.edited')}</span>}
       </div>
+      {discord && draft.trim() && (
+        <div className="row wrap tight genbox-discord">
+          <DiscordSendButton call={discord} content={draft} />
+        </div>
+      )}
     </div>
   );
 }
@@ -268,6 +278,8 @@ function FormatBoxes({
 }) {
   const { t, lang } = useI18n();
   const id = scope.matchupId!;
+  const discordLimit = useDiscordLimit(id, maxChars);
+  const limit = audience === 'participant' ? discordLimit : maxChars;
   const shown = formats.filter((f) => f.level === 'matchup' || (scope.game !== null && (f.level === 'game' || scope.half !== null)));
   if (!formats.length) return <p className="hint">{t('fmt.noneSetUp')}</p>;
   if (!shown.length) return <p className="hint">{t('fmt.noneForScope')}</p>;
@@ -281,9 +293,14 @@ function FormatBoxes({
             key={f.id}
             label={text(f.name, lang)}
             gen={gen}
-            maxChars={maxChars}
+            maxChars={limit}
             rows={Math.min(14, Math.max(3, lines + 1))}
             emptyHint={f.level === 'half' ? t('texts.noHalf') : undefined}
+            discord={
+              audience === 'participant'
+                ? { matchupId: id, callKey: discordCallKey(f.id, scope.game, scope.half), label: text(f.name, lang) }
+                : undefined
+            }
           />
         );
       })}
@@ -507,6 +524,8 @@ export function TextsTab() {
           <AudienceTexts state={s.state} scope={scope} viewTs={s.serverNow()} maxChars={maxChars} />
         </section>
       </div>
+      <DiscordGroupSend lang={scope.lang} maxChars={maxChars} />
+      <DiscordSettings />
       {canEdit && <FormatsSection scope={scope} />}
       <PrivateFooterEditor />
     </div>
