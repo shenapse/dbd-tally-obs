@@ -42,6 +42,14 @@ Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an e
 - **Export** (organizer → Settings): downloads the full event log as JSON.
 - **Import** (`/admin`): creates a new event from an export, replaying the log exactly. Imported links start revoked; reissue them in Links to get working URLs.
 
+## Deleting events
+
+- **Organizer** (Settings → Delete event…): type the event name to confirm; the dialog offers "Download export first". **Admin** (`/admin` → Events → Delete).
+- A delete takes the event offline at once: every link answers `410 deleted`, open sockets close, and overlays go blank. Its rehearsal copies are deleted with it.
+- For 7 days the admin can **Restore** it (with the copies deleted together with it) or **Wipe now**. After that, the hourly cron wipes it for good (log, links, private notes, Discord webhook).
+- The admin's event list shows each event's status (live, expiry, or who deleted it and when it will be wiped) and, under **Recent changes**, its latest 10 log entries.
+- **Bulk actions** (`/admin`): filter the list by name/ID and status, tick rows (or the header box for all shown rows), then **Delete**, **Restore** or **Wipe now**. Bulk wipe only touches events that are already deleted and is confirmed by typing the number of events. Requests go in chunks of 10, and the page waits out the admin rate limit if it is hit.
+
 ## Texts, PNGs and private notes
 
 - **Generated texts** (EN/JA, by audience rather than platform):
