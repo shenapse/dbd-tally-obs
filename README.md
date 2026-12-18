@@ -34,6 +34,8 @@ npm run sync:vocab # refresh killer/map names from shenapse/dbd-assets, then com
 
 Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an event. The D1 registry table creates itself on first use, so local dev needs no migration step. Creating an event gives you the organizer link. From the organizer page you create the other links: operator, inputter, caster (each caster link also gets an OBS overlay URL), and API.
 
+Lost the organizer link? In `/admin` → Events, **Organizer link** creates a new extra organizer link for that event (links are stored only as hashes, so existing ones can't be shown again). Existing links keep working. The new one is shown once, and the organizer sees it in Links as "Organizer (admin)" and can revoke it there.
+
 `NO_CF=1 npm run dev` runs Vite alone and proxies `/api` to a separately started `npm -w @dto/worker run dev` (wrangler on :8787).
 
 ## Rehearsal, export and import
