@@ -43,7 +43,7 @@ const delayParam = {
 const commonErrors = {
   '401': errorResponse('Missing, malformed, revoked or unknown token (`unauthorized`).'),
   '404': errorResponse('Unknown event (`unknown_event`) or route (`not_found`).'),
-  '410': errorResponse('The event was a rehearsal (sandbox) copy and has expired (`expired`).'),
+  '410': errorResponse('The event is gone: a rehearsal (sandbox) copy that expired (`expired`), or an event deleted by the admin or the organizer (`deleted`).'),
   '429': errorResponse('Too many failed authentications from this IP (`rate_limited`); see `Retry-After`.'),
 };
 

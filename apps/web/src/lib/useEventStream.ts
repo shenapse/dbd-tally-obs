@@ -20,7 +20,7 @@ import {
 import { ApiError, eventApi, type EventApi } from './api';
 import { useToast } from './toast';
 
-export type ConnStatus = 'connecting' | 'open' | 'closed' | 'unauthorized' | 'expired';
+export type ConnStatus = 'connecting' | 'open' | 'closed' | 'unauthorized' | 'expired' | 'deleted';
 
 export interface EventStream {
   eventId: string;
@@ -62,6 +62,8 @@ const AUTH_ERRORS = new Set(['unauthorized', 'revoked', 'reissued', 'unknown_eve
 const PING_MS = 25_000;
 /** Rehearsal (sandbox) event past its expiry: the server answers 410 `expired`. */
 const EXPIRED = 'expired';
+/** Event deleted by the admin or the organizer: the server answers 410 `deleted`. */
+const DELETED = 'deleted';
 const ACTOR_REFETCH_MS = 1500;
 /** Close codes meaning "slow down": the server's own (4008) and the standard 1013 Try Again Later. */
 const RATE_LIMIT_CLOSE = new Set<number>([WS_CLOSE.rateLimited, 1013]);
@@ -230,9 +232,9 @@ export function useEventStream(eventId: string, token: string): EventStream {
           }
           case 'error':
             if (msg.error === RATE_LIMITED) slowDown(retryAfterMs(msg.message));
-            else if (msg.error === EXPIRED) {
+            else if (msg.error === EXPIRED || msg.error === DELETED) {
               stopped = true;
-              setStatus('expired');
+              setStatus(msg.error);
               sock.close();
             } else if (AUTH_ERRORS.has(msg.error)) {
               stopped = true;
@@ -247,6 +249,11 @@ export function useEventStream(eventId: string, token: string): EventStream {
       sock.onclose = (ev) => {
         if (ws === sock) ws = null;
         if (stopped) return;
+        if (ev.reason === DELETED || ev.code === WS_CLOSE.deleted) {
+          stopped = true;
+          setStatus('deleted');
+          return;
+        }
         if (ev.reason === EXPIRED || ev.code === WS_CLOSE.expired) {
           stopped = true;
           setStatus('expired');
@@ -266,7 +273,7 @@ export function useEventStream(eventId: string, token: string): EventStream {
             if (e instanceof ApiError && (e.status === 401 || e.status === 404 || e.status === 410)) {
               stopped = true;
               clearTimeout(retryTimer);
-              setStatus(e.status === 410 || e.code === EXPIRED ? 'expired' : 'unauthorized');
+              setStatus(e.code === DELETED ? 'deleted' : e.status === 410 || e.code === EXPIRED ? 'expired' : 'unauthorized');
             } else if (e instanceof ApiError && e.status === 429) {
               // Push the pending reconnect out to the server's Retry-After.
               slowDown((e.retryAfter ?? 5) * 1000);

@@ -1,4 +1,9 @@
 import type {
+  AdminActivityResponse,
+  AdminBulkRequest,
+  AdminBulkResponse,
+  DeleteEventRequest,
+  DeleteEventResponse,
   ActorsResponse,
   ApiError as ApiErrorBody,
   AppendResponse,
@@ -102,6 +107,16 @@ export const adminApi = {
   listEvents: (key: string) => request<{ events: RegistryEntry[] }>('GET', '/api/admin/events', key),
   createEvent: (key: string, body: CreateEventRequest) => request<CreateEventResponse>('POST', '/api/admin/events', key, body),
   importEvent: (key: string, body: ImportRequest) => request<CreateEventResponse>('POST', '/api/admin/import', key, body),
+  deleteEvent: (key: string, id: string) => request<DeleteEventResponse>('DELETE', `/api/admin/events/${encodeURIComponent(id)}`, key),
+  restoreEvent: (key: string, id: string) =>
+    request<{ restored: string[] }>('POST', `/api/admin/events/${encodeURIComponent(id)}/restore`, key),
+  purgeEvent: (key: string, id: string) => request<{ purged: string[] }>('POST', `/api/admin/events/${encodeURIComponent(id)}/purge`, key),
+  /** A new extra organizer link for the event (existing links cannot be shown again: tokens are stored hashed). */
+  organizerLink: (key: string, id: string) =>
+    request<CreateLinkResponse>('POST', `/api/admin/events/${encodeURIComponent(id)}/organizer-link`, key),
+  bulk: (key: string, body: AdminBulkRequest) => request<AdminBulkResponse>('POST', '/api/admin/events/bulk', key, body),
+  activity: (key: string, id: string, limit?: number) =>
+    request<AdminActivityResponse>('GET', `/api/admin/events/${encodeURIComponent(id)}/activity${limit ? `?limit=${limit}` : ''}`, key),
 };
 
 // ---- Event-scoped API bound to one link token ----
@@ -126,6 +141,8 @@ export function eventApi(eventId: string, token: string) {
     actors: () => r<ActorsResponse>('GET', '/actors'),
     exportFile: () => r<ExportFile>('GET', '/export'),
     rehearsal: (body: RehearsalRequest) => r<RehearsalResponse>('POST', '/rehearsal', body),
+    /** Organizer: soft-delete the event (and its rehearsal copies). `name` must be the event's name. */
+    deleteEvent: (name: string) => request<DeleteEventResponse>('DELETE', base, token, { name } satisfies DeleteEventRequest),
     /** Staff-only private notes (participant info). Never requested by caster/overlay pages. */
     privateInfo: () => r<PrivateInfo>('GET', '/private'),
     putPrivateEvent: (body: PrivateEventInfo) => r<PrivateInfo>('PUT', '/private/event', body),

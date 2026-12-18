@@ -8,7 +8,15 @@ CREATE TABLE IF NOT EXISTS events (
   -- Rehearsal (sandbox) copies: source event and expiry. Expired sandbox events are purged by the
   -- scheduled handler (wrangler.jsonc `triggers.crons`).
   sandbox_of TEXT,
-  expires_at INTEGER
+  expires_at INTEGER,
+  -- Soft delete (admin or organizer): the event answers 410 `deleted`, the admin can restore it
+  -- for DELETE_GRACE_DAYS, then the scheduled handler wipes it. deleted_by: admin | organizer |
+  -- cascade (deleted together with its source event, deleted_with).
+  deleted_at INTEGER,
+  deleted_by TEXT,
+  deleted_with TEXT
 );
 CREATE INDEX IF NOT EXISTS events_created_at ON events (created_at);
 CREATE INDEX IF NOT EXISTS events_expires_at ON events (expires_at);
+CREATE INDEX IF NOT EXISTS events_deleted_at ON events (deleted_at);
+CREATE INDEX IF NOT EXISTS events_sandbox_of ON events (sandbox_of);

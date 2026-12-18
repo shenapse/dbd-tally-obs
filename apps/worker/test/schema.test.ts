@@ -16,7 +16,7 @@ describe('registry schema', () => {
     await ensureSchema(env, true);
     await ensureSchema(env, true);
     const cols = (await db.prepare('PRAGMA table_info(events)').all<{ name: string }>()).results.map((c) => c.name);
-    expect(cols).toEqual(expect.arrayContaining(['sandbox_of', 'expires_at']));
+    expect(cols).toEqual(expect.arrayContaining(['sandbox_of', 'expires_at', 'deleted_at', 'deleted_by', 'deleted_with']));
     const list = await req('/api/admin/events', { token: ADMIN_KEY });
     expect(list.body.events).toContainEqual({
       id: 'old',
@@ -26,6 +26,10 @@ describe('registry schema', () => {
       createdAt: 1,
       sandboxOf: null,
       expiresAt: null,
+      deletedAt: null,
+      deletedBy: null,
+      deletedWith: null,
+      purgeAt: null,
     });
   });
 });

@@ -6,7 +6,7 @@ import { useStream } from '../../lib/streamContext';
 import { useToast } from '../../lib/toast';
 import { Field, I18nTextField } from '../../components/common';
 import { PrivateFooterEditor } from '../../components/Texts';
-import { ExportPanel, RehearsalPanel } from './EventTools';
+import { DeletePanel, ExportPanel, RehearsalPanel } from './EventTools';
 
 /** Killers, maps and the picker rule have their own tab (Pools). */
 type Draft = Omit<EventConfig, 'sandbox' | 'killers' | 'maps' | 'pickerPlaysKillerFirst'>;
@@ -210,6 +210,7 @@ export function EventSettings() {
       <PrivateFooterEditor />
       <ExportPanel />
       <RehearsalPanel />
+      <DeletePanel />
     </div>
   );
 }

@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import {
+  DELETE_GRACE_DAYS,
   linkUrl,
+  text,
   REHEARSAL_DEFAULT_TTL_HOURS,
   REHEARSAL_MAX_TTL_HOURS,
   type I18nText,
@@ -120,13 +122,12 @@ export function exportFileName(name: string, d = new Date()): string {
   return `${safe}-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.json`;
 }
 
-/** Organizer: GET /export saved client-side as a JSON file. */
-export function ExportPanel() {
+/** GET /export saved client-side as a JSON file. Resolves true when the download started. */
+function useExportDownload(): { download: () => Promise<boolean>; busy: boolean } {
   const { t } = useI18n();
   const s = useStream();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-
   const download = async () => {
     setBusy(true);
     try {
@@ -141,22 +142,118 @@ export function ExportPanel() {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
       toast.push('success', t('export.done'));
+      return true;
     } catch (e) {
       toast.error(e);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { download, busy };
+}
+
+/** Organizer: GET /export saved client-side as a JSON file. */
+export function ExportPanel() {
+  const { t } = useI18n();
+  const { download, busy } = useExportDownload();
+  return (
+    <section className="card stack">
+      <h3>{t('export.title')}</h3>
+      <p className="hint">{t('export.desc')}</p>
+      <div>
+        <button type="button" onClick={() => void download()} disabled={busy}>
+          {t('export.download')}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** The names an organizer may type to confirm a delete (the server accepts the same ones). */
+export function deleteNames(name: I18nText): string[] {
+  return [name.primary, name.en, name.ja].filter((x): x is string => !!x?.trim()).map((x) => x.trim());
+}
+
+/**
+ * Organizer: delete the event (DELETE /api/e/:id). Locked behind "Delete event…": the organizer
+ * types the event name, and may download an export first. The server then closes every socket,
+ * so this page switches to the "deleted" notice by itself.
+ */
+export function DeletePanel() {
+  const { t, lang } = useI18n();
+  const s = useStream();
+  const toast = useToast();
+  const exp = useExportDownload();
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState('');
+  const [exported, setExported] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const shown = text(s.state.config.name, lang);
+  const matches = deleteNames(s.state.config.name).includes(typed.trim());
+
+  const close = () => {
+    setOpen(false);
+    setTyped('');
+  };
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!matches) return;
+    setBusy(true);
+    try {
+      await s.api.deleteEvent(typed.trim());
+      // The socket closes with "deleted" and the page shows the notice.
+    } catch (err) {
+      toast.error(err);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <section className="card stack">
-      <h3>{t('export.title')}</h3>
-      <p className="hint">{t('export.desc')}</p>
-      <div>
-        <button type="button" onClick={download} disabled={busy}>
-          {t('export.download')}
-        </button>
-      </div>
+    <section className="card stack danger-zone">
+      <h3>{t('delete.title')}</h3>
+      <p className="hint">{t('delete.desc', { days: DELETE_GRACE_DAYS })}</p>
+      {!open ? (
+        <div>
+          <button type="button" className="btn-danger" onClick={() => setOpen(true)}>
+            {t('delete.open')}
+          </button>
+        </div>
+      ) : (
+        <form className="stack" onSubmit={submit}>
+          <div className="notice error">{t('delete.warn', { name: shown, days: DELETE_GRACE_DAYS })}</div>
+          <div className="row wrap">
+            <button
+              type="button"
+              onClick={async () => {
+                if (await exp.download()) setExported(true);
+              }}
+              disabled={exp.busy}
+            >
+              {t('delete.exportFirst')}
+            </button>
+            {exported && <span className="tag">{t('delete.exported')}</span>}
+          </div>
+          <Field label={t('delete.typeName', { name: shown })}>
+            <input
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={typed.trim() !== '' && !matches}
+            />
+          </Field>
+          <div className="row">
+            <button className="btn-danger" disabled={!matches || busy}>
+              {t('delete.confirm')}
+            </button>
+            <button type="button" className="btn-ghost" onClick={close}>
+              {t('common.cancel')}
+            </button>
+          </div>
+        </form>
+      )}
     </section>
   );
 }
