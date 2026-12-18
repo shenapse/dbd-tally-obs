@@ -708,6 +708,7 @@ export const ja: Record<MessageKey, string> = {
   'discord.connected': '接続済み',
   'discord.connectedAs': '接続済み：{name}',
   'discord.notConnected': '未接続です。対戦案内はコピーして使えます。',
+  'discord.notConnectedTag': '未接続',
   'discord.webhookUrl': 'ウェブフックURL',
   'discord.webhookHint': 'Discord で確認したうえでサーバーにのみ保存します。再表示・エクスポート・リハーサルへのコピーはされません。',
   'discord.connect': '接続',

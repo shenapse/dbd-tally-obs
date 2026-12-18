@@ -24,7 +24,7 @@ import {
 import { useI18n } from '../i18n';
 import { useStream } from '../lib/streamContext';
 import { useToast } from '../lib/toast';
-import { CopyButton, Empty, Field } from './common';
+import { Collapsible, CopyButton, Empty, Field } from './common';
 import { MatchupPicker } from './MatchupPicker';
 import { TextFormatsEditor } from './TextFormatEditor';
 import { DiscordGroupSend, DiscordSendButton, DiscordSettings, useDiscordLimit, type DiscordCall } from './Discord';
@@ -402,10 +402,18 @@ export function ParticipantTexts({ scope, canEdit, maxChars }: { scope: TextScop
   const ro = !canEdit || !available;
   return (
     <div className="stack">
-      <fieldset className="private-box">
-        <legend>
-          {t('private.matchupTitle')} <PrivateBadge />
-        </legend>
+      <Collapsible
+        id="texts.matchupNotes"
+        className="private-box"
+        heading="h3"
+        defaultOpen
+        title={
+          <>
+            {t('private.matchupTitle')} <PrivateBadge />
+          </>
+        }
+        extra={dirty && <span className="tag tag-warn">{t('private.dirty')}</span>}
+      >
         {!available && <p className="hint">{t('private.unavailable')}</p>}
         {available && !canEdit && <p className="hint">{t('private.readOnly')}</p>}
         <div className="row wrap">
@@ -432,7 +440,7 @@ export function ParticipantTexts({ scope, canEdit, maxChars }: { scope: TextScop
             {dirty && <span className="muted small">{t('private.dirty')}</span>}
           </div>
         )}
-      </fieldset>
+      </Collapsible>
       <FormatBoxes
         state={s.state}
         formats={participantFormats(s.privateInfo?.event)}
@@ -487,10 +495,16 @@ export function PrivateFooterEditor() {
     </Field>
   );
   return (
-    <section className="card stack">
-      <h3>
-        {t('private.footer')} <PrivateBadge />
-      </h3>
+    <Collapsible
+      id="texts.participantFooter"
+      heading="h3"
+      title={
+        <>
+          {t('private.footer')} <PrivateBadge />
+        </>
+      }
+      extra={dirty && <span className="tag tag-warn">{t('private.dirty')}</span>}
+    >
       <p className="hint">{t('private.footerHint')}</p>
       {!available && <p className="hint">{t('private.unavailable')}</p>}
       <div className="i18n-areas">
@@ -508,7 +522,7 @@ export function PrivateFooterEditor() {
           </button>
         )}
       </div>
-    </section>
+    </Collapsible>
   );
 }
 
@@ -560,8 +574,7 @@ function FormatsSection({ scope }: { scope: TextScope }) {
   const [audience, setAudience] = useState<TextAudience>('participant');
   const label = useId();
   return (
-    <section className="card stack">
-      <h2>{t('fmt.title')}</h2>
+    <Collapsible id="texts.formats" title={t('fmt.title')}>
       <p className="hint">{t('fmt.hint')}</p>
       <details className="fmt-help">
         <summary>{t('fmt.syntaxTitle')}</summary>
@@ -584,7 +597,7 @@ function FormatsSection({ scope }: { scope: TextScope }) {
         </div>
       </div>
       <TextFormatsEditor key={audience} audience={audience} scope={scope} />
-    </section>
+    </Collapsible>
   );
 }
 

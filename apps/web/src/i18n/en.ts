@@ -708,6 +708,7 @@ export const en = {
   'discord.connected': 'Connected',
   'discord.connectedAs': 'Connected: {name}',
   'discord.notConnected': 'Not connected. Matchup calls can still be copied.',
+  'discord.notConnectedTag': 'Not connected',
   'discord.webhookUrl': 'Webhook URL',
   'discord.webhookHint': 'Checked with Discord, then kept on the server only: it is never shown again, exported, or copied into a rehearsal.',
   'discord.connect': 'Connect',

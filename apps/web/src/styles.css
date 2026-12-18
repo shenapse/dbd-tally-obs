@@ -399,8 +399,8 @@ html.overlay-mode .toasts { display: none; }
 .discord-log { margin: 0.4rem 0 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.2rem; }
 .discord-mentions { border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.75rem; }
 .tag-private { border-color: #6d28d9; color: #ede9fe; background: #241436; font-weight: 600; }
-fieldset.private-box { border: 1px dashed #6d28d9; border-radius: var(--radius); padding: 0.5rem 0.8rem 0.8rem; margin: 0; display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
-fieldset.private-box legend { font-size: 0.85rem; font-weight: 600; padding: 0 0.3rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.private-box { border: 1px dashed #6d28d9; border-radius: var(--radius); padding: 0.5rem 0.8rem 0.8rem; margin: 0; display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
+.private-box legend { font-size: 0.85rem; font-weight: 600; padding: 0 0.3rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 .i18n-areas { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.5rem; }
 .texts-panel > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 0.5rem; }
 .texts-panel > summary::before { content: '▸'; color: var(--muted); }
@@ -408,6 +408,18 @@ fieldset.private-box legend { font-size: 0.85rem; font-weight: 600; padding: 0 0
 .texts-panel > summary h3 { margin: 0; }
 .texts-panel[open] > summary { margin-bottom: 0.75rem; }
 .tight-row { gap: 0.5rem; align-items: center; }
+/* Collapsible sections: the heading line stays visible when folded. */
+.collapsible > summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; }
+.collapsible > summary::-webkit-details-marker { display: none; }
+.collapsible > summary::before { content: '▸'; color: var(--muted); }
+.collapsible[open] > summary::before { content: '▾'; }
+.collapsible > summary > h2, .collapsible > summary > h3 { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.collapsible[open] > summary { margin-bottom: 0.75rem; }
+.private-box.collapsible > summary > h3 { font-size: 0.85rem; font-weight: 600; }
+.private-box.collapsible { display: block; padding: 0.5rem 0.8rem; }
+.private-box.collapsible[open] { padding-bottom: 0.8rem; }
+.private-box.collapsible[open] > summary { margin-bottom: 0.6rem; }
+.private-box.collapsible > .stack { gap: 0.6rem; }
 fieldset.plain-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 0.3rem; }
 
 /* ---------- caster layout ---------- */

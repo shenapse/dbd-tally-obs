@@ -32,7 +32,7 @@ import { ApiError } from '../lib/api';
 import { fmtTime, matchupPlace, matchupTitle, teamName } from '../lib/format';
 import { useStream } from '../lib/streamContext';
 import { useToast } from '../lib/toast';
-import { Field } from './common';
+import { Collapsible, Field } from './common';
 import { PickNow, PickTag, useGameHalfLabel, type PickSource } from './PickTag';
 import { StagePicker } from './StagePicker';
 
@@ -161,8 +161,18 @@ export function DiscordSettings() {
   };
 
   return (
-    <section className="card stack">
-      <h2>{t('discord.title')}</h2>
+    <Collapsible
+      id="texts.discord"
+      title={t('discord.title')}
+      extra={
+        status &&
+        (status.connected ? (
+          <span className="tag tag-ok">{t('discord.connected')}</span>
+        ) : (
+          <span className="tag">{t('discord.notConnectedTag')}</span>
+        ))
+      }
+    >
       <p className="hint">{t('discord.hint')}</p>
       {access.rehearsal && <p className="hint">{t('discord.rehearsalNote')}</p>}
       {status === null ? (
@@ -210,7 +220,7 @@ export function DiscordSettings() {
         </form>
       )}
       {status && status.sends.length > 0 && <SendLog sends={status.sends} />}
-    </section>
+    </Collapsible>
   );
 }
 
@@ -638,8 +648,12 @@ export function DiscordGroupSend({ lang: initialLang, maxChars }: { lang: Lang; 
 
   const locked = !!review || !!progress;
   return (
-    <section className="card stack">
-      <h3>{t('discord.groupTitle')}</h3>
+    <Collapsible
+      id="texts.discordGroup"
+      heading="h3"
+      title={t('discord.groupTitle')}
+      extra={progress && <span className="tag tag-warn">{t('discord.progress', { i: progress.i, n: progress.n })}</span>}
+    >
       <p className="hint">{t('discord.groupHint')}</p>
       <fieldset className="plain-fieldset" disabled={locked}>
         <div className="row wrap">
@@ -833,6 +847,6 @@ export function DiscordGroupSend({ lang: initialLang, maxChars }: { lang: Lang; 
           </div>
         </>
       )}
-    </section>
+    </Collapsible>
   );
 }
