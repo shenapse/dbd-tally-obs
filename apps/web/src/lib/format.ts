@@ -93,18 +93,18 @@ export function sideColor(state: TournamentState, m: Matchup, side: AB, fallback
 }
 
 /**
- * Staff label of a matchup within its stage or group, spelled out: "Round 1 · Match 2" (round robin,
- * numbered within the round), "Semi-final · Match 1" (explicit context), or the id.
+ * Staff label of a matchup within its stage or group, spelled out: "Round 1 · Matchup 2" (round robin,
+ * numbered within the round), "Semi-final · Matchup 1" (explicit context), or the id.
  */
 export function shortMatchupLabel(state: TournamentState, m: Matchup, lang: Lang): string {
   const ctx = m.context ? text(m.context, lang) : '';
   const r = !ctx && m.round !== undefined ? translate(lang, 'label.round', { n: m.round + 1 }) : '';
   const n = matchupNumber(state, m);
-  const no = n !== undefined ? translate(lang, 'label.match', { n }) : '';
+  const no = n !== undefined ? translate(lang, 'label.matchup', { n }) : '';
   return [ctx, r, no].filter(Boolean).join(' · ') || m.id;
 }
 
-/** Where a matchup sits, for staff: "Group A · Round 1 · Match 2" (group, else stage, then {@link shortMatchupLabel}). */
+/** Where a matchup sits, for staff: "Group A · Round 1 · Matchup 2" (group, else stage, then {@link shortMatchupLabel}). */
 export function matchupPlace(state: TournamentState, m: Matchup, lang: Lang): string {
   const g = m.groupId ? state.groups[m.groupId] : undefined;
   const where = g ? text(g.label, lang) : text(state.stages[m.stageId]?.label, lang);

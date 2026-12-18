@@ -7,7 +7,7 @@ import { useStream } from '../lib/streamContext';
 import { useConfirmRetarget } from '../lib/useConfirmRetarget';
 
 /**
- * Declare (or clear) the matchup winner, in a card of its own. Once the series looks finished and no winner is declared,
+ * Declare (or clear) the matchup winner, in a card of its own. Once the matchup looks finished and no winner is declared,
  * the card stands out as a call to action; a declared winner is shown large, with the buttons behind "Change".
  * Declarations are explicit staff actions; hints never name a winner.
  */
@@ -104,7 +104,7 @@ export function OpenInInput({ m }: { m: Matchup }) {
   );
 }
 
-/** Killer and/or map of every game in the series, one line per game; "—" where not set. */
+/** Killer and/or map of every set in the matchup, one line per set; "—" where not set. */
 export function GamePickList({ m, killer, map }: { m: Matchup; killer: boolean; map: boolean }) {
   const { t, lang } = useI18n();
   return (

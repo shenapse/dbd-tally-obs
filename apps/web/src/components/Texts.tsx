@@ -363,7 +363,7 @@ const sameNotes = (a: PrivateMatchupInfo, b: PrivateMatchupInfo) =>
   (a.startTime ?? '') === (b.startTime ?? '') && (a.lobby ?? '') === (b.lobby ?? '') && (a.note ?? '') === (b.note ?? '');
 
 /**
- * Staff only: participant match call from private notes (event footer + matchup notes), with an
+ * Staff only: participant matchup call from private notes (event footer + matchup notes), with an
  * editor for the matchup notes. `canEdit`: organizer/operator, or the inputter holding the claim.
  */
 export function ParticipantTexts({ scope, canEdit, maxChars }: { scope: TextScope; canEdit: boolean; maxChars?: number }) {

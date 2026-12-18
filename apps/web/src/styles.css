@@ -260,7 +260,7 @@ td.winner { color: var(--win); font-weight: 700; }
 .tag-lock::before { content: '🔒' / ''; margin-right: 0.3rem; }
 .lock-toggle.on { border-color: #64748b; }
 .lock-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin: 0; }
-/* Matchup winner: its own card, loud when the series looks finished and nobody is declared. */
+/* Matchup winner: its own card, loud when the matchup looks finished and nobody is declared. */
 .winner-card { display: flex; flex-direction: column; gap: 0.6rem; }
 .winner-card h3 { margin: 0; display: flex; align-items: center; gap: 0.5rem; }
 .winner-card .notice { margin: 0; }

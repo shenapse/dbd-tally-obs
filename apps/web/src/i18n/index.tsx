@@ -10,10 +10,24 @@ export type TFn = (key: MessageKey, vars?: Vars) => string;
 const DICTS: Record<Lang, Record<MessageKey, string>> = { en, ja };
 const STORAGE_KEY = 'dto.lang';
 
-/** Translate without React (used by overlays, whose language is chosen by the caster). */
+/** English ordinal: 1 → "1st", 2 → "2nd", 11 → "11th". */
+export function ordinal(n: number): string {
+  const tens = n % 100;
+  const suffix = tens >= 11 && tens <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
+  return `${n}${suffix}`;
+}
+
+/**
+ * Translate without React (used by overlays, whose language is chosen by the caster).
+ * `{name}` is replaced by the value; `{name:ord}` by its English ordinal ("1st half").
+ */
 export function translate(lang: Lang, key: MessageKey, vars?: Vars): string {
   let s: string = DICTS[lang][key] ?? en[key] ?? key;
-  if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v));
+  if (vars)
+    for (const [k, v] of Object.entries(vars)) {
+      if (typeof v === 'number') s = s.replaceAll(`{${k}:ord}`, ordinal(v));
+      s = s.replaceAll(`{${k}}`, String(v));
+    }
   return s;
 }
 

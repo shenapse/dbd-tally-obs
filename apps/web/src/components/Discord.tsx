@@ -1,4 +1,4 @@
-// Discord delivery of participant match calls (issue #8): webhook settings, team mentions, the
+// Discord delivery of participant matchup calls (issue #8): webhook settings, team mentions, the
 // "Send to Discord" button with its confirm, and "send calls for a group".
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import {

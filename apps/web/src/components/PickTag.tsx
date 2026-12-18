@@ -16,14 +16,14 @@ export function PickTag({ source }: { source: PickSource }) {
   );
 }
 
-/** "Set 2 · Half 1", "Set 2", or "Whole matchup". */
+/** "Set 2 · 1st half", "Set 2", or "Whole matchup". */
 export function useGameHalfLabel() {
   const { t } = useI18n();
   return (game: number | null, half: 0 | 1 | null) =>
     game === null ? t('texts.wholeMatchup') : half === null ? t('input.game', { n: game + 1 }) : t('pick.gameHalf', { game: game + 1, half: half + 1 });
 }
 
-/** "Now suggested: Set 3 · Half 1 [Use it]", shown when a stale suggestion no longer matches. */
+/** "Now suggested: Set 3 · 1st half [Use it]", shown when a stale suggestion no longer matches. */
 export function PickNow({ game, half, onUse, disabled }: { game: number | null; half: 0 | 1 | null; onUse: () => void; disabled?: boolean }) {
   const { t } = useI18n();
   const label = useGameHalfLabel();

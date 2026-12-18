@@ -18,7 +18,7 @@ export function LangToggle() {
   );
 }
 
-export function CopyButton({ value, className, label }: { value: string; className?: string; /** Accessible name, e.g. "Copy match call". */ label?: string }) {
+export function CopyButton({ value, className, label }: { value: string; className?: string; /** Accessible name, e.g. "Copy matchup call". */ label?: string }) {
   const t = useT();
   const [done, setDone] = useState(false);
   const copy = async () => {
