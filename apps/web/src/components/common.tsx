@@ -196,14 +196,17 @@ export function RehearsalBanner({ expiresAt }: { expiresAt?: number | null }) {
   );
 }
 
-/** Full-page notice for a rehearsal event past its expiry (server answered 410 `expired`). */
-export function ExpiredNotice() {
+/**
+ * Full-page notice for an event that is gone: a rehearsal past its expiry (410 `expired`) or an
+ * event deleted by the admin or the organizer (410 `deleted`).
+ */
+export function ExpiredNotice({ kind = 'expired' }: { kind?: 'expired' | 'deleted' }) {
   const t = useT();
   return (
     <main className="expired">
       <div className="card stack">
-        <h1>{t('expired.title')}</h1>
-        <p className="muted">{t('expired.body')}</p>
+        <h1>{t(`${kind}.title`)}</h1>
+        <p className="muted">{t(`${kind}.body`)}</p>
       </div>
     </main>
   );

@@ -6,7 +6,15 @@
 //
 // Admin:
 //   POST /api/admin/events               Bearer ADMIN_KEY  CreateEventRequest → CreateEventResponse
-//   GET  /api/admin/events               Bearer ADMIN_KEY  → { events: RegistryEntry[] }
+//   GET  /api/admin/events               Bearer ADMIN_KEY  → { events: RegistryEntry[] }   (deleted ones included)
+//   DELETE /api/admin/events/:id         Bearer ADMIN_KEY  → DeleteEventResponse   soft delete (grace period)
+//   POST /api/admin/events/:id/restore   Bearer ADMIN_KEY  → { restored: string[] }  undo a delete in the grace period
+//   POST /api/admin/events/:id/purge     Bearer ADMIN_KEY  → { purged: string[] }    wipe a deleted event now
+//   GET  /api/admin/events/:id/activity  Bearer ADMIN_KEY  → AdminActivityResponse   (?limit=1..50, default 10)
+//   POST /api/admin/events/:id/organizer-link  Bearer ADMIN_KEY  → CreateLinkResponse  a new extra organizer link
+//        (tokens are stored hashed, so existing links cannot be shown again; this one is labelled ADMIN_ORGANIZER_LABEL)
+//   POST /api/admin/events/bulk          Bearer ADMIN_KEY  AdminBulkRequest → AdminBulkResponse
+//        delete / restore / purge for up to ADMIN_BULK_MAX events; purge skips events that are not deleted.
 // Event (Bearer link token):
 //   GET    /api/e/:id/me                 → MeResponse
 //   GET    /api/e/:id/log?after=N[&delay=ms]  → LogResponse   (delay param only for role 'api'; ≥ link minimum)
@@ -26,6 +34,7 @@
 //   GET    /api/e/:id/actors             → ActorsResponse                       (staff)  link id → label/role for history
 //   GET    /api/e/:id/export             → ExportFile                           (organizer)
 //   POST   /api/e/:id/rehearsal          RehearsalRequest → RehearsalResponse   (organizer)  sandbox copy of the structure
+//   DELETE /api/e/:id                    DeleteEventRequest → DeleteEventResponse (organizer)  soft delete (grace period)
 //   POST   /api/admin/import             Bearer ADMIN_KEY  ImportRequest → CreateEventResponse
 //   GET    /api/openapi.json             OpenAPI 3.1 description of the public API (no auth)
 //   GET    /api/e/:id/private            → PrivateInfo                          (staff)
@@ -45,6 +54,9 @@
 //
 // Sandbox (rehearsal) events expire: after `expiresAt` they answer 410 `expired` and are purged
 // by a scheduled job.
+// Deleted events (by the admin or the organizer) answer 410 `deleted` at once. The admin can
+// restore them for DELETE_GRACE_DAYS; then the scheduled job wipes them. Deleting an event also
+// deletes its rehearsal copies (and restoring it restores the copies deleted with it).
 
 import { z } from 'zod';
 import type { CasterState } from './delay';
@@ -69,7 +81,76 @@ export interface RegistryEntry {
   sandboxOf?: string | null;
   /** ms epoch after which a sandbox event is gone. */
   expiresAt?: number | null;
+  /** ms epoch of a delete; null while the event is live. */
+  deletedAt?: number | null;
+  /** Who deleted it: the admin, the organizer, or `cascade` (its source event was deleted). */
+  deletedBy?: DeletedBy | null;
+  /** For `cascade`: the event whose delete took this one with it. */
+  deletedWith?: string | null;
+  /** ms epoch when a deleted event is wiped for good. */
+  purgeAt?: number | null;
 }
+
+export type DeletedBy = 'admin' | 'organizer' | 'cascade';
+/** Days a deleted event is kept (restorable by the admin) before it is wiped. */
+export const DELETE_GRACE_DAYS = 7;
+export const DELETE_GRACE_MS = DELETE_GRACE_DAYS * 24 * 3_600_000;
+
+/** Organizer delete: `name` must equal one of the event's names (primary, EN or JA), trimmed. */
+export interface DeleteEventRequest {
+  name: string;
+}
+export const DeleteEventRequestSchema = z.object({ name: z.string().max(200) });
+export interface DeleteEventResponse {
+  /** The event and its rehearsal copies that were deleted by this call. */
+  deleted: string[];
+  deletedAt: number;
+  purgeAt: number;
+}
+
+/** Admin: an event's latest log entries, for a quick look at what happened last. */
+export interface AdminActivityResponse {
+  /** Latest entries, newest first. */
+  entries: LogEntry[];
+  /** Entries that `entries` refer to (targets of revokes) and that are not in `entries`. */
+  related: LogEntry[];
+  /** Total entries in the log. */
+  total: number;
+  actors: ActorInfo[];
+  /** Head state, for names in descriptions. */
+  state: TournamentState;
+}
+/** Admin bulk action. Events are handled oldest first, so a source is deleted before its copies. */
+export const ADMIN_BULK_MAX = 50;
+/**
+ * Events the admin page sends per bulk request. Each event costs several registry queries and
+ * room calls, and a Worker request has a subrequest limit, so big selections go in chunks.
+ */
+export const ADMIN_BULK_CHUNK = 10;
+export const ADMIN_BULK_ACTIONS = ['delete', 'restore', 'purge'] as const;
+export type AdminBulkAction = (typeof ADMIN_BULK_ACTIONS)[number];
+export interface AdminBulkRequest {
+  action: AdminBulkAction;
+  ids: string[];
+}
+export const AdminBulkRequestSchema = z.object({
+  action: z.enum(ADMIN_BULK_ACTIONS),
+  ids: z.array(z.string().max(64)).min(1).max(ADMIN_BULK_MAX),
+});
+export interface AdminBulkResponse {
+  /** Every event the action changed, including copies deleted, restored or wiped along with a selected one. */
+  done: string[];
+  /**
+   * Selected events left as they were: `not_deleted` (restore/purge of a live event),
+   * `already_deleted`, `unknown_event` (or already wiped with its source).
+   */
+  skipped: { id: string; error: string }[];
+  failed: { id: string; error: string }[];
+}
+export const ADMIN_ACTIVITY_DEFAULT = 10;
+export const ADMIN_ACTIVITY_MAX = 50;
+/** Label of organizer links the admin creates for an event (shown in the organizer's Links tab). */
+export const ADMIN_ORGANIZER_LABEL = 'Organizer (admin)';
 
 export interface CreateEventRequest {
   name: I18nText;
@@ -212,6 +293,8 @@ export const WS_CLOSE = {
   rateLimited: 4008,
   /** Sandbox event expired and purged: do not reconnect. */
   expired: 4010,
+  /** Event deleted by the admin or the organizer: do not reconnect. */
+  deleted: 4011,
 } as const;
 export const TOKEN_RE = /^[a-f0-9]{64}$/;
 

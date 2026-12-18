@@ -58,7 +58,9 @@ function Connected({
   return (
     <StreamProvider stream={stream}>
       <div className="page">
-        {stream.state.config.sandbox && stream.status !== 'expired' && <RehearsalBanner expiresAt={stream.me?.expiresAt} />}
+        {stream.state.config.sandbox && stream.status !== 'expired' && stream.status !== 'deleted' && (
+          <RehearsalBanner expiresAt={stream.me?.expiresAt} />
+        )}
         <header className="topbar">
           <div className="brand">
             <span className="brand-app">{t('app.name')}</span>
@@ -72,8 +74,8 @@ function Connected({
             <LangToggle />
           </div>
         </header>
-        {stream.status === 'expired' ? (
-          <ExpiredNotice />
+        {stream.status === 'expired' || stream.status === 'deleted' ? (
+          <ExpiredNotice kind={stream.status} />
         ) : stream.status === 'unauthorized' ? (
           <p className="notice error">{t('conn.unauthorized')}</p>
         ) : !stream.me ? (

@@ -34,6 +34,8 @@ npm run sync:vocab # refresh killer/map names from shenapse/dbd-assets, then com
 
 Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an event. The D1 registry table creates itself on first use, so local dev needs no migration step. Creating an event gives you the organizer link. From the organizer page you create the other links: operator, inputter, caster (each caster link also gets an OBS overlay URL), and API.
 
+Lost the organizer link? In `/admin` → Events, **Organizer link** creates a new extra organizer link for that event (links are stored only as hashes, so existing ones can't be shown again). Existing links keep working. The new one is shown once, and the organizer sees it in Links as "Organizer (admin)" and can revoke it there.
+
 `NO_CF=1 npm run dev` runs Vite alone and proxies `/api` to a separately started `npm -w @dto/worker run dev` (wrangler on :8787).
 
 ## Rehearsal, export and import
@@ -41,6 +43,14 @@ Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an e
 - **Rehearsal copy** (organizer → Settings): copies the event's structure (teams, stages, groups, matchups, settings) into a new sandbox event without any results. It can optionally recreate all staff/caster/API links with fresh tokens. Sandbox events show a REHEARSAL banner (a small tag on overlays) and are deleted automatically after their TTL (default 72 h, hourly cron).
 - **Export** (organizer → Settings): downloads the full event log as JSON.
 - **Import** (`/admin`): creates a new event from an export, replaying the log exactly. Imported links start revoked; reissue them in Links to get working URLs.
+
+## Deleting events
+
+- **Organizer** (Settings → Delete event…): type the event name to confirm; the dialog offers "Download export first". **Admin** (`/admin` → Events → Delete).
+- A delete takes the event offline at once: every link answers `410 deleted`, open sockets close, and overlays go blank. Its rehearsal copies are deleted with it.
+- For 7 days the admin can **Restore** it (with the copies deleted together with it) or **Wipe now**. After that, the hourly cron wipes it for good (log, links, private notes, Discord webhook).
+- The admin's event list shows each event's status (live, expiry, or who deleted it and when it will be wiped) and, under **Recent changes**, its latest 10 log entries.
+- **Bulk actions** (`/admin`): filter the list by name/ID and status, tick rows (or the header box for all shown rows), then **Delete**, **Restore** or **Wipe now**. Bulk wipe only touches events that are already deleted and is confirmed by typing the number of events. Requests go in chunks of 10, and the page waits out the admin rate limit if it is hit.
 
 ## Texts, PNGs and private notes
 
