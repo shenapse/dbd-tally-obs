@@ -16,6 +16,7 @@ import {
   type AdminBulkAction,
   type AdminBulkResponse,
   type CreateEventResponse,
+  type CreateLinkResponse,
   type DeleteEventResponse,
   type DeletedBy,
   type I18nText,
@@ -295,6 +296,18 @@ app.post('/api/admin/events/:eventId/purge', async (c) => {
   const purged = await purgeDeleted(c.env, id);
   if (!purged.includes(id)) return c.json({ error: 'internal_error' } satisfies ApiError, 500);
   return c.json({ purged });
+});
+
+// A new extra organizer link for the event. Tokens are stored hashed, so an existing link cannot be
+// shown again; this adds one the organizer sees (and can revoke) in their Links tab.
+app.post('/api/admin/events/:eventId/organizer-link', async (c) => {
+  const id = c.req.param('eventId');
+  const row = await registryRow(c, id);
+  if (row instanceof Response) return row;
+  if (row.deletedAt !== null) return c.json({ error: 'deleted' } satisfies ApiError, 410);
+  const r = unwrap(c, await roomFor(c.env, id).adminOrganizerLink());
+  if (r.res) return r.res;
+  return c.json(r.value as CreateLinkResponse, 201);
 });
 
 // Bulk delete / restore / purge in one request (the admin limiter counts requests, not events).

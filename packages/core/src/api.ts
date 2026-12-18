@@ -11,6 +11,8 @@
 //   POST /api/admin/events/:id/restore   Bearer ADMIN_KEY  → { restored: string[] }  undo a delete in the grace period
 //   POST /api/admin/events/:id/purge     Bearer ADMIN_KEY  → { purged: string[] }    wipe a deleted event now
 //   GET  /api/admin/events/:id/activity  Bearer ADMIN_KEY  → AdminActivityResponse   (?limit=1..50, default 10)
+//   POST /api/admin/events/:id/organizer-link  Bearer ADMIN_KEY  → CreateLinkResponse  a new extra organizer link
+//        (tokens are stored hashed, so existing links cannot be shown again; this one is labelled ADMIN_ORGANIZER_LABEL)
 //   POST /api/admin/events/bulk          Bearer ADMIN_KEY  AdminBulkRequest → AdminBulkResponse
 //        delete / restore / purge for up to ADMIN_BULK_MAX events; purge skips events that are not deleted.
 // Event (Bearer link token):
@@ -147,6 +149,8 @@ export interface AdminBulkResponse {
 }
 export const ADMIN_ACTIVITY_DEFAULT = 10;
 export const ADMIN_ACTIVITY_MAX = 50;
+/** Label of organizer links the admin creates for an event (shown in the organizer's Links tab). */
+export const ADMIN_ORGANIZER_LABEL = 'Organizer (admin)';
 
 export interface CreateEventRequest {
   name: I18nText;

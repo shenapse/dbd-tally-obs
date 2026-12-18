@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { z } from 'zod';
 import {
+  ADMIN_ORGANIZER_LABEL,
   DEFAULT_CASTER_DELAY_MS,
   EXPORT_FORMAT,
   EventBatchSchema,
@@ -685,6 +686,15 @@ export class EventRoom extends DurableObject<Env> {
     if (this.purged || !this.meta('eventId')) return false;
     this.sql.exec('DELETE FROM meta WHERE key = ?', 'deletedAt');
     return true;
+  }
+
+  /** Admin: a new extra organizer link (existing links are untouched; the organizer can revoke it). */
+  async adminOrganizerLink(): Promise<RpcResult<CreateLinkResponse>> {
+    return this.rpc(async () => {
+      this.assertLive();
+      const { link, token } = await this.newLink('organizer', ADMIN_ORGANIZER_LABEL, 0);
+      return { link: linkInfo(link), token };
+    });
   }
 
   /** Admin: the latest log entries with what is needed to describe them. Works on deleted rooms too. */
