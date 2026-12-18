@@ -1,4 +1,6 @@
 import type {
+  DeleteEventRequest,
+  DeleteEventResponse,
   ActorsResponse,
   ApiError as ApiErrorBody,
   AppendResponse,
@@ -126,6 +128,8 @@ export function eventApi(eventId: string, token: string) {
     actors: () => r<ActorsResponse>('GET', '/actors'),
     exportFile: () => r<ExportFile>('GET', '/export'),
     rehearsal: (body: RehearsalRequest) => r<RehearsalResponse>('POST', '/rehearsal', body),
+    /** Organizer: soft-delete the event (and its rehearsal copies). `name` must be the event's name. */
+    deleteEvent: (name: string) => request<DeleteEventResponse>('DELETE', base, token, { name } satisfies DeleteEventRequest),
     /** Staff-only private notes (participant info). Never requested by caster/overlay pages. */
     privateInfo: () => r<PrivateInfo>('GET', '/private'),
     putPrivateEvent: (body: PrivateEventInfo) => r<PrivateInfo>('PUT', '/private/event', body),

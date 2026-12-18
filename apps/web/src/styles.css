@@ -319,6 +319,7 @@ td.winner { color: var(--win); font-weight: 700; }
 .history li.inactive .desc { text-decoration: line-through; color: var(--muted); }
 .history li.meta { opacity: 0.6; font-size: 0.82rem; }
 .history .actor { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.danger-zone { border-color: #7f1d1d; }
 
 /* ---------- caster ---------- */
 .caster { display: grid; grid-template-columns: minmax(340px, 480px) 1fr; gap: 1rem; padding: 1rem; align-items: start; }

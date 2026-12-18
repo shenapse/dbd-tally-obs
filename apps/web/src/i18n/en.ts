@@ -470,6 +470,22 @@ export const en = {
   'admin.imported': 'Event imported. Send this organizer link to the organizer — it is shown only once.',
   'admin.importedLinks': 'Links from the export start revoked (their labels stay in the history). In the organizer’s Links tab, reissue the ones you need to get fresh URLs.',
   'admin.apiDocs': 'API documentation',
+
+  'conn.deleted': 'Deleted',
+  'err.deleted': 'This event was deleted',
+  'err.name_mismatch': 'The name does not match the event name',
+  'err.not_deleted': 'This event is not deleted',
+  'deleted.title': 'This event was deleted',
+  'deleted.body': 'The admin or the organizer deleted this event, so its links no longer work. For a few days the instance admin can still restore it; ask the organizer if you think this was a mistake.',
+
+  'delete.title': 'Delete event',
+  'delete.desc': 'Takes the event offline for everyone at once: every link stops working, overlays go blank, and its rehearsal copies are deleted too. The instance admin can restore it for {days} days; after that it is wiped for good.',
+  'delete.open': 'Delete event…',
+  'delete.warn': 'You are about to delete “{name}” and its rehearsal copies. Staff, casters, overlays and API readers lose access immediately. Only the instance admin can undo this, within {days} days.',
+  'delete.exportFirst': 'Download export first',
+  'delete.exported': 'Export downloaded',
+  'delete.typeName': 'Type the event name to confirm: {name}',
+  'delete.confirm': 'Delete this event',
   'landing.apiDocs': 'API documentation',
 
   'live.onAir': 'On air',
