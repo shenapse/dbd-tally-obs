@@ -111,10 +111,10 @@ describe('rule: the picking team plays killer first', () => {
 });
 
 describe('texts', () => {
-  it('match call says who plays killer first, per game or for the whole matchup', () => {
+  it('matchup call says who plays killer in the 1st half, per game or for the whole matchup', () => {
     const { state } = proj(rule(true), picks('a'), picks('b', 1), picks('a', 2), { type: 'game.declareWinner', payload: { matchupId: 'm1', game: 0, winner: 'a' } });
-    expect(participantCallText(state, 'm1', 'en', { game: 1 })).toContain('Set 2\nT2 plays killer first');
-    expect(participantCallText(state, 'm1', 'en')!.split('\n').slice(1)).toEqual(['T1 vs T2', 'Set 2: T2 plays killer first', 'Set 3: T1 plays killer first']);
+    expect(participantCallText(state, 'm1', 'en', { game: 1 })).toContain('Set 2\nT2 plays killer in the 1st half');
+    expect(participantCallText(state, 'm1', 'en')!.split('\n').slice(1)).toEqual(['T1 vs T2', 'Set 2: T2 plays killer in the 1st half', 'Set 3: T1 plays killer in the 1st half']);
     expect(participantCallText(state, 'm1', 'ja')).toContain('第2セット：T2が第1試合のキラー側を担当します');
   });
   it('audience results name the team that picked the killer', () => {

@@ -6,7 +6,7 @@ import { useSideLabel } from '../lib/useSideLabel';
 import { Field } from './common';
 
 /**
- * Which team plays killer in the first half of a game, planned before the match. This is the same
+ * Which team plays killer in the 1st half of a set, planned before the matchup. This is the same
  * value as the killer side in the input console, where it is changed once stats are entered.
  */
 export function FirstKiller({ m, game }: { m: Matchup; game: number }) {

@@ -313,7 +313,7 @@ app.post('/api/e/:eventId/rehearsal', async (c) => {
   if (!p.success) return c.json({ error: 'invalid_request', message: p.error.issues[0]?.message }, 400);
   const { copyLinks = false, includeOverrides = false, ttlHours = REHEARSAL_DEFAULT_TTL_HOURS } = p.data;
   // RPC typing flattens tuples; the value is a structured clone of the source head state.
-  const { links, privateEvent } = src.value;
+  const { links, privateEvent, privateTeams } = src.value;
   const state = src.value.state as unknown as TournamentState;
   const name = p.data.name ?? rehearsalName(state.config.name);
   const events = configSeedEvents(state, { config: { sandbox: true, name }, includeOverrides });
@@ -327,7 +327,7 @@ app.post('/api/e/:eventId/rehearsal', async (c) => {
   const expiresAt = clock.now() + ttlHours * HOUR_MS;
   const seeded = unwrap(
     c,
-    await roomFor(c.env, eventId).initSeeded({ eventId, events, links: copied, expiresAt, privateEvent }),
+    await roomFor(c.env, eventId).initSeeded({ eventId, events, links: copied, expiresAt, privateEvent, privateTeams }),
   );
   if (seeded.res) return seeded.res;
   await registerEvent(c.env, {

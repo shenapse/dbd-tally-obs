@@ -1,9 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { newId, text, type Team } from '@dto/core';
+import { newId, text, type DiscordMention, type Team } from '@dto/core';
 import { useI18n } from '../../i18n';
 import { cleanI18n, formatPlayers, parsePlayers } from '../../lib/format';
 import { useStream } from '../../lib/streamContext';
 import { Empty, Field, I18nTextField, Swatch } from '../../components/common';
+import { TeamMentionsField } from '../../components/Discord';
+import { PrivateBadge } from '../../components/Texts';
+import { useToast } from '../../lib/toast';
 
 const PALETTE = ['#e11d48', '#0ea5e9', '#22c55e', '#f59e0b', '#a855f7', '#14b8a6', '#f97316', '#64748b'];
 
@@ -40,6 +43,7 @@ export function Teams() {
                 <th>{t('common.name')}</th>
                 <th>{t('teams.short')}</th>
                 <th>{t('teams.players')}</th>
+                <th>{t('discord.mentionsCol')}</th>
                 <th>{t('common.actions')}</th>
               </tr>
             </thead>
@@ -55,6 +59,9 @@ export function Teams() {
                   </td>
                   <td>{team.short}</td>
                   <td className="small">{(team.players ?? []).map((p) => text(p, lang)).join(', ')}</td>
+                  <td className="small">
+                    {s.privateInfo?.teams[team.id]?.mentions.length ? t('discord.mentionCount', { n: s.privateInfo.teams[team.id]!.mentions.length }) : '—'}
+                  </td>
                   <td>
                     <div className="row">
                       <button className="btn-sm" onClick={() => setEditing({ team: structuredClone(team), isNew: false })}>
@@ -80,6 +87,10 @@ function TeamForm({ initial, onDone }: { initial: Team; onDone: () => void }) {
   const s = useStream();
   const [team, setTeam] = useState(initial);
   const [players, setPlayers] = useState(formatPlayers(initial.players));
+  const toast = useToast();
+  const savedMentions = s.privateInfo?.teams[initial.id]?.mentions ?? [];
+  const [mentions, setMentions] = useState<DiscordMention[]>(savedMentions);
+  const mentionsChanged = JSON.stringify(mentions) !== JSON.stringify(savedMentions);
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
@@ -92,7 +103,17 @@ function TeamForm({ initial, onDone }: { initial: Team; onDone: () => void }) {
       ...(team.logoUrl?.trim() ? { logoUrl: team.logoUrl.trim() } : {}),
       ...(pl.length ? { players: pl } : {}),
     };
-    if (await s.append([{ type: 'team.upsert', payload }])) onDone();
+    if (!(await s.append([{ type: 'team.upsert', payload }]))) return;
+    // Mentions are private notes: saved once the team exists.
+    if (mentionsChanged) {
+      try {
+        s.setPrivateInfo(await s.api.putPrivateTeam(team.id, { mentions }));
+      } catch (err) {
+        toast.error(err);
+        return;
+      }
+    }
+    onDone();
   };
 
   return (
@@ -113,6 +134,12 @@ function TeamForm({ initial, onDone }: { initial: Team; onDone: () => void }) {
         <textarea rows={4} value={players} onChange={(e) => setPlayers(e.target.value)} placeholder="Player | Player | プレイヤー" />
       </Field>
       <div className="hint">{t('teams.playersHint')}</div>
+      {s.privateInfo !== null && (
+        <div className="stack">
+          <PrivateBadge />
+          <TeamMentionsField value={mentions} onChange={setMentions} />
+        </div>
+      )}
       <div className="row">
         <button className="btn-primary">{t('common.save')}</button>
         <button type="button" className="btn-ghost" onClick={onDone}>

@@ -12,6 +12,7 @@ import {
   type LogResponse,
   type MeResponse,
   type PrivateInfo,
+  type DiscordStatus,
   type TournamentState,
   type WsClientMessage,
   type WsServerMessage,
@@ -44,6 +45,9 @@ export interface EventStream {
    */
   privateInfo: PrivateInfo | null;
   setPrivateInfo: (p: PrivateInfo) => void;
+  /** Staff-only Discord status (pushed after auth); null until known and for caster/api links. */
+  discord: DiscordStatus | null;
+  setDiscord: (d: DiscordStatus) => void;
   /** Viewer is beyond its delay horizon (delayed readers only). */
   ahead: boolean;
   /** serverNow − Date.now() in ms. */
@@ -94,6 +98,7 @@ export function useEventStream(eventId: string, token: string): EventStream {
   const [claims, setClaims] = useState<ClaimInfo[]>([]);
   const [caster, setCasterState] = useState<CasterResponse | null>(null);
   const [privateInfo, setPrivateInfoState] = useState<PrivateInfo | null>(null);
+  const [discord, setDiscordState] = useState<DiscordStatus | null>(null);
   const roleRef = useRef<MeResponse['role'] | null>(null);
   const [ahead, setAhead] = useState(false);
   const offsetRef = useRef(0);
@@ -144,11 +149,15 @@ export function useEventStream(eventId: string, token: string): EventStream {
     // Defensive: only staff may ever hold private notes in memory.
     if (roleRef.current && isStaff(roleRef.current)) setPrivateInfoState(p);
   }, []);
+  const setDiscord = useCallback((d: DiscordStatus) => {
+    if (roleRef.current && isStaff(roleRef.current)) setDiscordState(d);
+  }, []);
 
   useEffect(() => {
     projRef.current = new Projector();
     bump();
     setPrivateInfoState(null);
+    setDiscordState(null);
     roleRef.current = null;
     let ws: WebSocket | null = null;
     let stopped = false;
@@ -212,6 +221,11 @@ export function useEventStream(eventId: string, token: string): EventStream {
           case 'private': {
             const { type: _t, ...rest } = msg;
             setPrivateInfo(rest);
+            break;
+          }
+          case 'discord': {
+            const { type: _t, ...rest } = msg;
+            setDiscord(rest);
             break;
           }
           case 'error':
@@ -284,7 +298,7 @@ export function useEventStream(eventId: string, token: string): EventStream {
       window.removeEventListener('online', onOnline);
       ws?.close();
     };
-  }, [eventId, token, api, applyLog, bump, setCaster, setPrivateInfo, syncClock]);
+  }, [eventId, token, api, applyLog, bump, setCaster, setPrivateInfo, setDiscord, syncClock]);
 
   // Actor labels (staff): load once authenticated, and again when the log names an unknown link.
   const role = me?.role;
@@ -372,6 +386,8 @@ export function useEventStream(eventId: string, token: string): EventStream {
     setCaster,
     privateInfo,
     setPrivateInfo,
+    discord,
+    setDiscord,
     actors,
     ahead,
     clockOffset,

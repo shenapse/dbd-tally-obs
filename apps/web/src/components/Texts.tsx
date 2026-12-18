@@ -3,12 +3,13 @@ import {
   audienceFormats,
   canConfigure,
   charCount,
-  currentGameHalf,
+  discordCallKey,
   fitText,
   LANGS,
   participantFormats,
   renderTextFormat,
   sortedMatchups,
+  suggestedGameHalf,
   text,
   type GeneratedText,
   type I18nText,
@@ -23,9 +24,11 @@ import {
 import { useI18n } from '../i18n';
 import { useStream } from '../lib/streamContext';
 import { useToast } from '../lib/toast';
-import { CopyButton, Empty, Field } from './common';
+import { Collapsible, CopyButton, Empty, Field } from './common';
 import { MatchupPicker } from './MatchupPicker';
 import { TextFormatsEditor } from './TextFormatEditor';
+import { DiscordGroupSend, DiscordSendButton, DiscordSettings, useDiscordLimit, type DiscordCall } from './Discord';
+import { PickNow, PickTag, type PickSource } from './PickTag';
 
 // ---------------- max characters (persisted per browser) ----------------
 
@@ -100,12 +103,15 @@ export function GeneratedBox({
   maxChars,
   rows = 3,
   emptyHint,
+  discord,
 }: {
   label: string;
   gen: GeneratedText | string | null;
   maxChars?: number;
   rows?: number;
   emptyHint?: string;
+  /** Participant texts: offer "Send to Discord" for this call. */
+  discord?: DiscordCall;
 }) {
   const { t } = useI18n();
   const id = useId();
@@ -167,6 +173,11 @@ export function GeneratedBox({
         {over > 0 && <span role="status"> — {t('texts.over', { n: over })}</span>}
         {edited && <span className="muted"> · {t('texts.edited')}</span>}
       </div>
+      {discord && draft.trim() && (
+        <div className="row wrap tight genbox-discord">
+          <DiscordSendButton call={discord} content={draft} />
+        </div>
+      )}
     </div>
   );
 }
@@ -180,14 +191,19 @@ export interface TextScope {
   /** null = whole game. */
   half: 0 | 1 | null;
   lang: Lang;
+  /** Where game/half came from: a suggestion (with its reason) or staff's own choice. */
+  pick?: PickSource;
 }
 
-/** Scope defaulting to the matchup's current (or on-air) game and half. */
+/**
+ * Scope pre-selecting the matchup's suggested (on-air, else current) game and half. It is taken once:
+ * the scope never moves by itself afterwards.
+ */
 export function defaultScope(state: TournamentState, matchupId: string | null, lang: Lang): TextScope {
   const m = matchupId ? state.matchups[matchupId] : undefined;
   if (!m) return { matchupId, game: null, half: null, lang };
-  const now = currentGameHalf(m);
-  return { matchupId, game: now.game, half: now.half, lang };
+  const now = suggestedGameHalf(m);
+  return { matchupId, game: now.game, half: now.half, lang, pick: now.reason };
 }
 
 export function ScopePicker({
@@ -204,6 +220,9 @@ export function ScopePicker({
   const { t, lang } = useI18n();
   const langLabel = useId();
   const m = scope.matchupId ? state.matchups[scope.matchupId] : undefined;
+  // A pre-selected suggestion that no longer matches is offered, never applied by itself.
+  const now = m && scope.pick && scope.pick !== 'chosen' ? suggestedGameHalf(m) : null;
+  const sugg = now && (now.game !== scope.game || now.half !== scope.half) ? now : null;
   return (
     <div className="stack">
       {pickMatchup && <MatchupPicker state={state} value={scope.matchupId} onChange={(id) => onChange(defaultScope(state, id, scope.lang))} />}
@@ -212,7 +231,9 @@ export function ScopePicker({
           <select
             value={scope.game ?? ''}
             disabled={!m}
-            onChange={(e) => onChange({ ...scope, game: e.target.value === '' ? null : Number(e.target.value), half: e.target.value === '' ? null : scope.half })}
+            onChange={(e) =>
+              onChange({ ...scope, game: e.target.value === '' ? null : Number(e.target.value), half: e.target.value === '' ? null : scope.half, pick: 'chosen' })
+            }
           >
             <option value="">{t('texts.wholeMatchup')}</option>
             {m?.games.map((_, i) => (
@@ -226,13 +247,19 @@ export function ScopePicker({
           <select
             value={scope.half ?? ''}
             disabled={!m || scope.game === null}
-            onChange={(e) => onChange({ ...scope, half: e.target.value === '' ? null : (Number(e.target.value) as 0 | 1) })}
+            onChange={(e) => onChange({ ...scope, half: e.target.value === '' ? null : (Number(e.target.value) as 0 | 1), pick: 'chosen' })}
           >
             <option value="">{t('texts.wholeGame')}</option>
             <option value={0}>{t('input.half', { n: 1 })}</option>
             <option value={1}>{t('input.half', { n: 2 })}</option>
           </select>
         </Field>
+        {m && scope.game !== null && scope.pick && (
+          <div className="field pick-field">
+            <span aria-hidden="true">&nbsp;</span>
+            <PickTag source={scope.pick} />
+          </div>
+        )}
         <div className="field">
           <span id={langLabel}>{t('texts.lang')}</span>
           <div className="seg" role="group" aria-labelledby={langLabel}>
@@ -244,6 +271,11 @@ export function ScopePicker({
           </div>
         </div>
       </div>
+      {sugg && (
+        <div className="row wrap tight-row">
+          <PickNow game={sugg.game} half={sugg.half} onUse={() => onChange({ ...scope, game: sugg.game, half: sugg.half, pick: sugg.reason })} />
+        </div>
+      )}
     </div>
   );
 }
@@ -268,6 +300,8 @@ function FormatBoxes({
 }) {
   const { t, lang } = useI18n();
   const id = scope.matchupId!;
+  const discordLimit = useDiscordLimit(id, maxChars);
+  const limit = audience === 'participant' ? discordLimit : maxChars;
   const shown = formats.filter((f) => f.level === 'matchup' || (scope.game !== null && (f.level === 'game' || scope.half !== null)));
   if (!formats.length) return <p className="hint">{t('fmt.noneSetUp')}</p>;
   if (!shown.length) return <p className="hint">{t('fmt.noneForScope')}</p>;
@@ -281,9 +315,14 @@ function FormatBoxes({
             key={f.id}
             label={text(f.name, lang)}
             gen={gen}
-            maxChars={maxChars}
+            maxChars={limit}
             rows={Math.min(14, Math.max(3, lines + 1))}
             emptyHint={f.level === 'half' ? t('texts.noHalf') : undefined}
+            discord={
+              audience === 'participant'
+                ? { matchupId: id, callKey: discordCallKey(f.id, scope.game, scope.half), label: text(f.name, lang) }
+                : undefined
+            }
           />
         );
       })}
@@ -324,7 +363,7 @@ const sameNotes = (a: PrivateMatchupInfo, b: PrivateMatchupInfo) =>
   (a.startTime ?? '') === (b.startTime ?? '') && (a.lobby ?? '') === (b.lobby ?? '') && (a.note ?? '') === (b.note ?? '');
 
 /**
- * Staff only: participant match call from private notes (event footer + matchup notes), with an
+ * Staff only: participant matchup call from private notes (event footer + matchup notes), with an
  * editor for the matchup notes. `canEdit`: organizer/operator, or the inputter holding the claim.
  */
 export function ParticipantTexts({ scope, canEdit, maxChars }: { scope: TextScope; canEdit: boolean; maxChars?: number }) {
@@ -363,10 +402,18 @@ export function ParticipantTexts({ scope, canEdit, maxChars }: { scope: TextScop
   const ro = !canEdit || !available;
   return (
     <div className="stack">
-      <fieldset className="private-box">
-        <legend>
-          {t('private.matchupTitle')} <PrivateBadge />
-        </legend>
+      <Collapsible
+        id="texts.matchupNotes"
+        className="private-box"
+        heading="h3"
+        defaultOpen
+        title={
+          <>
+            {t('private.matchupTitle')} <PrivateBadge />
+          </>
+        }
+        extra={dirty && <span className="tag tag-warn">{t('private.dirty')}</span>}
+      >
         {!available && <p className="hint">{t('private.unavailable')}</p>}
         {available && !canEdit && <p className="hint">{t('private.readOnly')}</p>}
         <div className="row wrap">
@@ -393,7 +440,7 @@ export function ParticipantTexts({ scope, canEdit, maxChars }: { scope: TextScop
             {dirty && <span className="muted small">{t('private.dirty')}</span>}
           </div>
         )}
-      </fieldset>
+      </Collapsible>
       <FormatBoxes
         state={s.state}
         formats={participantFormats(s.privateInfo?.event)}
@@ -448,10 +495,16 @@ export function PrivateFooterEditor() {
     </Field>
   );
   return (
-    <section className="card stack">
-      <h3>
-        {t('private.footer')} <PrivateBadge />
-      </h3>
+    <Collapsible
+      id="texts.participantFooter"
+      heading="h3"
+      title={
+        <>
+          {t('private.footer')} <PrivateBadge />
+        </>
+      }
+      extra={dirty && <span className="tag tag-warn">{t('private.dirty')}</span>}
+    >
       <p className="hint">{t('private.footerHint')}</p>
       {!available && <p className="hint">{t('private.unavailable')}</p>}
       <div className="i18n-areas">
@@ -469,7 +522,7 @@ export function PrivateFooterEditor() {
           </button>
         )}
       </div>
-    </section>
+    </Collapsible>
   );
 }
 
@@ -507,6 +560,8 @@ export function TextsTab() {
           <AudienceTexts state={s.state} scope={scope} viewTs={s.serverNow()} maxChars={maxChars} />
         </section>
       </div>
+      <DiscordGroupSend lang={scope.lang} maxChars={maxChars} />
+      <DiscordSettings />
       {canEdit && <FormatsSection scope={scope} />}
       <PrivateFooterEditor />
     </div>
@@ -519,8 +574,7 @@ function FormatsSection({ scope }: { scope: TextScope }) {
   const [audience, setAudience] = useState<TextAudience>('participant');
   const label = useId();
   return (
-    <section className="card stack">
-      <h2>{t('fmt.title')}</h2>
+    <Collapsible id="texts.formats" title={t('fmt.title')}>
       <p className="hint">{t('fmt.hint')}</p>
       <details className="fmt-help">
         <summary>{t('fmt.syntaxTitle')}</summary>
@@ -543,7 +597,7 @@ function FormatsSection({ scope }: { scope: TextScope }) {
         </div>
       </div>
       <TextFormatsEditor key={audience} audience={audience} scope={scope} />
-    </section>
+    </Collapsible>
   );
 }
 

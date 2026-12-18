@@ -18,7 +18,7 @@ export function LangToggle() {
   );
 }
 
-export function CopyButton({ value, className, label }: { value: string; className?: string; /** Accessible name, e.g. "Copy match call". */ label?: string }) {
+export function CopyButton({ value, className, label }: { value: string; className?: string; /** Accessible name, e.g. "Copy matchup call". */ label?: string }) {
   const t = useT();
   const [done, setDone] = useState(false);
   const copy = async () => {
@@ -206,5 +206,73 @@ export function ExpiredNotice() {
         <p className="muted">{t('expired.body')}</p>
       </div>
     </main>
+  );
+}
+
+// ---------------- collapsible sections ----------------
+
+/** Open/closed choice of each collapsible section. A view preference, so it is kept per browser. */
+const SECTIONS_KEY = 'dto.sections.open';
+
+function loadSections(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(SECTIONS_KEY);
+    const p: unknown = raw ? JSON.parse(raw) : null;
+    if (p && typeof p === 'object') return Object.fromEntries(Object.entries(p).filter(([, v]) => typeof v === 'boolean')) as Record<string, boolean>;
+  } catch {
+    /* storage unavailable or bad value */
+  }
+  return {};
+}
+
+function saveSection(id: string, open: boolean) {
+  try {
+    localStorage.setItem(SECTIONS_KEY, JSON.stringify({ ...loadSections(), [id]: open }));
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * A section that folds to its heading line. Its content stays mounted while folded, so drafts and picks
+ * are kept. `id` names the section for the remembered choice; `extra` sits on the heading line and is
+ * seen folded too (e.g. a status or "unsaved" tag).
+ */
+export function Collapsible({
+  id,
+  title,
+  extra,
+  defaultOpen = false,
+  heading = 'h2',
+  className = 'card',
+  children,
+}: {
+  id: string;
+  title: ReactNode;
+  extra?: ReactNode;
+  defaultOpen?: boolean;
+  heading?: 'h2' | 'h3';
+  className?: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(() => loadSections()[id] ?? defaultOpen);
+  const H = heading;
+  return (
+    <details
+      className={`collapsible ${className}`}
+      open={open}
+      onToggle={(e) => {
+        const next = e.currentTarget.open;
+        if (next === open) return;
+        setOpen(next);
+        saveSection(id, next);
+      }}
+    >
+      <summary>
+        <H>{title}</H>
+        {extra}
+      </summary>
+      <div className="stack">{children}</div>
+    </details>
   );
 }

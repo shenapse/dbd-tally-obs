@@ -19,6 +19,10 @@ import type {
   MeResponse,
   PrivateEventInfo,
   PrivateInfo,
+  PrivateTeamInfo,
+  DiscordSendRequest,
+  DiscordSendResponse,
+  DiscordStatus,
   PrivateMatchupInfo,
   RegistryEntry,
   RehearsalRequest,
@@ -126,6 +130,10 @@ export function eventApi(eventId: string, token: string) {
     privateInfo: () => r<PrivateInfo>('GET', '/private'),
     putPrivateEvent: (body: PrivateEventInfo) => r<PrivateInfo>('PUT', '/private/event', body),
     putPrivateMatchup: (matchupId: string, body: PrivateMatchupInfo) => r<PrivateInfo>('PUT', `/private/matchups/${encodeURIComponent(matchupId)}`, body),
+    putPrivateTeam: (teamId: string, body: PrivateTeamInfo) => r<PrivateInfo>('PUT', `/private/teams/${encodeURIComponent(teamId)}`, body),
+    /** Discord: the webhook URL is write-only (null disconnects). */
+    putDiscordWebhook: (url: string | null) => r<DiscordStatus>('PUT', '/discord/webhook', { url }),
+    discordSend: (body: DiscordSendRequest) => r<DiscordSendResponse>('POST', '/discord/send', body),
   };
 }
 

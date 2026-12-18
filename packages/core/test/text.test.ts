@@ -41,24 +41,26 @@ describe('audience texts', () => {
   it('half result credits metrics to killer/survivor teams', () => {
     const s = project(base);
     const en = halfResultText(s, 'm', 0, 0, 'en')!;
-    expect(en.text).toBe('[Semi-final] Set 1 half 1 result | Killer: Alpha (Hook stages: 8 / Fresh hooks: 4) | Survivors: Bravo (Gens: 3)');
+    expect(en.text).toBe('[Semi-final] Set 1 · 1st half result | Killer: Alpha (Hook stages: 8 / Fresh hooks: 4) | Survivors: Bravo (Gens: 3)');
     expect(en.compact).toBe('[Semi-final] S1 H1 | Alpha(K) 8/4 | Bravo(S) 3');
     const ja = halfResultText(s, 'm', 0, 0, 'ja')!;
     expect(ja.text).toBe('【準決勝】第1セット・第1試合の結果｜キラー側：アルファ（フックステージ：8／初吊り：4）｜サバイバー側：Bravo（発電機：3）');
     expect(ja.compact).toContain('第1セット・第1試合｜');
     expect(halfResultText(s, 'm', 0, 1, 'ja')!.text).toContain('第1セット・第2試合の結果｜キラー側：Bravo');
     expect(participantCallText(s, 'm', 'ja', { game: 0, half: 1 })).toContain('第1セット・第2試合\nキラー側：Bravo／サバイバー側：アルファ');
+    expect(halfResultText(s, 'm', 0, 1, 'en')!.text).toContain('Set 1 · 2nd half result | Killer: Bravo');
+    expect(participantCallText(s, 'm', 'en', { game: 0, half: 1 })).toContain('Set 1 · 2nd half\n');
     expect(halfResultText(s, 'm', 1, 0, 'en')).toBeNull(); // killer not set
   });
   it('game result shows only the declared winner', () => {
     let s = project(base);
     const pending = gameResultText(s, 'm', 0, 'en')!;
     expect(pending.text).not.toMatch(/wins/);
-    expect(pending.text).toContain('Series 0–0');
+    expect(pending.text).toContain('Matchup 0–0');
     // half 2 auto-filled killer = b: Bravo hooks 6, Alpha gens 5
     expect(pending.text).toContain('Alpha: Gens: 5 / Hook stages: 8 / Fresh hooks: 4');
     s = project([...base, { type: 'game.declareWinner', payload: { matchupId: 'm', game: 0, winner: 'b' } }]);
-    expect(gameResultText(s, 'm', 0, 'en')!.text).toMatch(/\| Bravo wins the set \| Series 0–1$/);
+    expect(gameResultText(s, 'm', 0, 'en')!.text).toMatch(/\| Bravo wins the set \| Matchup 0–1$/);
     expect(gameResultText(s, 'm', 0, 'ja')!.text).toMatch(/｜Bravoの勝利｜通算 アルファ 0-1 Bravo$/);
     expect(gameResultText(s, 'm', 0, 'en')!.compact).toBe('[Semi-final] S1 | Alpha=5/8/4 | Bravo=3/6/0 | Bravo wins');
   });
@@ -88,9 +90,9 @@ describe('participant call', () => {
       event: { participantFooter: { primary: 'Rules: no hatch offerings', ja: 'ルール' } },
     })!;
     expect(t.split('\n')).toEqual([
-      '[Cup | Match call] Semi-final',
+      '[Cup | Matchup call] Semi-final',
       'Alpha vs Bravo',
-      'Set 1 half 1',
+      'Set 1 · 1st half',
       'Map: Haddonfield',
       'Killer: Alpha / Survivors: Bravo',
       'Start: 19:30',

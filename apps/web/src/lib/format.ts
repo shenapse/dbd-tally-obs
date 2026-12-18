@@ -1,5 +1,6 @@
 import {
   formatMs,
+  matchupNumber,
   metricById,
   resolveSlot,
   text,
@@ -91,12 +92,23 @@ export function sideColor(state: TournamentState, m: Matchup, side: AB, fallback
   return (id && state.teams[id]?.color) || fallback;
 }
 
-/** "Context · A vs B" style label. */
+/**
+ * Staff label of a matchup within its stage or group, spelled out: "Round 1 · Matchup 2" (round robin,
+ * numbered within the round), "Semi-final · Matchup 1" (explicit context), or the id.
+ */
 export function shortMatchupLabel(state: TournamentState, m: Matchup, lang: Lang): string {
   const ctx = m.context ? text(m.context, lang) : '';
-  const r = m.round !== undefined ? `R${m.round + 1}` : '';
-  const ord = m.order !== undefined ? `#${m.order + 1}` : '';
-  return [ctx, r && !ctx ? r : '', ord].filter(Boolean).join(' ') || m.id;
+  const r = !ctx && m.round !== undefined ? translate(lang, 'label.round', { n: m.round + 1 }) : '';
+  const n = matchupNumber(state, m);
+  const no = n !== undefined ? translate(lang, 'label.matchup', { n }) : '';
+  return [ctx, r, no].filter(Boolean).join(' · ') || m.id;
+}
+
+/** Where a matchup sits, for staff: "Group A · Round 1 · Matchup 2" (group, else stage, then {@link shortMatchupLabel}). */
+export function matchupPlace(state: TournamentState, m: Matchup, lang: Lang): string {
+  const g = m.groupId ? state.groups[m.groupId] : undefined;
+  const where = g ? text(g.label, lang) : text(state.stages[m.stageId]?.label, lang);
+  return [where, shortMatchupLabel(state, m, lang)].filter(Boolean).join(' · ');
 }
 
 export function matchupTitle(state: TournamentState, m: Matchup, lang: Lang, tbd = 'TBD'): string {

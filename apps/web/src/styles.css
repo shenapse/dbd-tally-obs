@@ -260,7 +260,7 @@ td.winner { color: var(--win); font-weight: 700; }
 .tag-lock::before { content: '🔒' / ''; margin-right: 0.3rem; }
 .lock-toggle.on { border-color: #64748b; }
 .lock-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin: 0; }
-/* Matchup winner: its own card, loud when the series looks finished and nobody is declared. */
+/* Matchup winner: its own card, loud when the matchup looks finished and nobody is declared. */
 .winner-card { display: flex; flex-direction: column; gap: 0.6rem; }
 .winner-card h3 { margin: 0; display: flex; align-items: center; gap: 0.5rem; }
 .winner-card .notice { margin: 0; }
@@ -384,9 +384,23 @@ html.overlay-mode .toasts { display: none; }
 .genbox-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .genbox textarea { font-size: 0.92rem; line-height: 1.4; }
 .genbox-count.over { color: #fca5a5; font-weight: 700; }
+.hint.warn { color: #fde68a; }
+.over { color: #fca5a5; font-weight: 700; }
+
+/* Discord (issue #8) */
+.genbox-discord { align-items: center; }
+.discord-confirm { flex-basis: 100%; border: 1px solid var(--warn); border-radius: 6px; padding: 0.6rem 0.75rem; background: var(--panel-2); }
+.discord-preview { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; max-height: 16rem; overflow: auto; font-size: 0.85rem; background: var(--bg, #0b0e14); border: 1px solid var(--border); border-radius: 4px; padding: 0.5rem; }
+.discord-pings { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.25rem; }
+.discord-pings .tag { margin-left: 0.25rem; }
+.mention-tag { font-family: ui-monospace, monospace; }
+.discord-group { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.discord-group .tag { margin-left: 0.35rem; }
+.discord-log { margin: 0.4rem 0 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.2rem; }
+.discord-mentions { border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.75rem; }
 .tag-private { border-color: #6d28d9; color: #ede9fe; background: #241436; font-weight: 600; }
-fieldset.private-box { border: 1px dashed #6d28d9; border-radius: var(--radius); padding: 0.5rem 0.8rem 0.8rem; margin: 0; display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
-fieldset.private-box legend { font-size: 0.85rem; font-weight: 600; padding: 0 0.3rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.private-box { border: 1px dashed #6d28d9; border-radius: var(--radius); padding: 0.5rem 0.8rem 0.8rem; margin: 0; display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
+.private-box legend { font-size: 0.85rem; font-weight: 600; padding: 0 0.3rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 .i18n-areas { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.5rem; }
 .texts-panel > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 0.5rem; }
 .texts-panel > summary::before { content: '▸'; color: var(--muted); }
@@ -394,6 +408,19 @@ fieldset.private-box legend { font-size: 0.85rem; font-weight: 600; padding: 0 0
 .texts-panel > summary h3 { margin: 0; }
 .texts-panel[open] > summary { margin-bottom: 0.75rem; }
 .tight-row { gap: 0.5rem; align-items: center; }
+/* Collapsible sections: the heading line stays visible when folded. */
+.collapsible > summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; }
+.collapsible > summary::-webkit-details-marker { display: none; }
+.collapsible > summary::before { content: '▸'; color: var(--muted); }
+.collapsible[open] > summary::before { content: '▾'; }
+.collapsible > summary > h2, .collapsible > summary > h3 { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.collapsible[open] > summary { margin-bottom: 0.75rem; }
+.private-box.collapsible > summary > h3 { font-size: 0.85rem; font-weight: 600; }
+.private-box.collapsible { display: block; padding: 0.5rem 0.8rem; }
+.private-box.collapsible[open] { padding-bottom: 0.8rem; }
+.private-box.collapsible[open] > summary { margin-bottom: 0.6rem; }
+.private-box.collapsible > .stack { gap: 0.6rem; }
+.tag-beta { border-color: #0e7490; color: #cffafe; background: #0b2229; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 fieldset.plain-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 0.3rem; }
 
 /* ---------- caster layout ---------- */
@@ -429,3 +456,11 @@ fieldset.plain-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; displa
 .fmt-problems { margin: 0.2rem 0 0; padding-left: 1.1rem; color: #fca5a5; }
 .fmt-preview-text { white-space: pre-wrap; word-break: break-word; margin: 0; padding: 0.5rem 0.6rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg, transparent); font-size: 0.9rem; }
 .fmt-help ul { margin: 0.4rem 0 0; padding-left: 1.2rem; }
+/* Discord calls: where a set/half came from, and the per-matchup rows of a group send. */
+.tag-suggest { border-style: dashed; color: var(--text, #e5e7eb); }
+.pick-field { justify-content: flex-end; }
+.pick-now { display: inline-flex; align-items: center; gap: 0.35rem; color: #fde68a; }
+.discord-row { display: flex; flex-direction: column; gap: 0.3rem; padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
+.discord-row-name { display: flex; flex-direction: column; line-height: 1.25; }
+.discord-review { margin: 0; padding-left: 1.3rem; display: flex; flex-direction: column; gap: 0.8rem; }
+.discord-review .tag { margin-left: 0.35rem; }
