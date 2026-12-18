@@ -1,6 +1,6 @@
 import {
   formatMs,
-  matchNumber,
+  matchupNumber,
   metricById,
   resolveSlot,
   text,
@@ -99,7 +99,7 @@ export function sideColor(state: TournamentState, m: Matchup, side: AB, fallback
 export function shortMatchupLabel(state: TournamentState, m: Matchup, lang: Lang): string {
   const ctx = m.context ? text(m.context, lang) : '';
   const r = !ctx && m.round !== undefined ? translate(lang, 'label.round', { n: m.round + 1 }) : '';
-  const n = matchNumber(state, m);
+  const n = matchupNumber(state, m);
   const no = n !== undefined ? translate(lang, 'label.match', { n }) : '';
   return [ctx, r, no].filter(Boolean).join(' · ') || m.id;
 }

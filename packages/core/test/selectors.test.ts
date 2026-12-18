@@ -10,7 +10,7 @@ import {
   isInProgress,
   isSeriesSettled,
   isTimerRunning,
-  matchNumber,
+  matchupNumber,
   matchupContext,
   metricById,
   metricValue,
@@ -407,7 +407,7 @@ describe('suggestedGameHalf', () => {
   });
 });
 
-describe('matchNumber', () => {
+describe('matchupNumber', () => {
   const g = (id: string): EventInput => ({ type: 'group.upsert', payload: { id, stageId: 's', label: { primary: id }, order: 0, teamIds: [] } });
   const s = state([
     stage('s'),
@@ -421,7 +421,7 @@ describe('matchNumber', () => {
     matchup('free', 's', tslot(null), tslot(null), { order: 4 }),
     matchup('bare', 's', tslot(null), tslot(null)),
   ]);
-  const n = (id: string) => matchNumber(s, s.matchups[id]!);
+  const n = (id: string) => matchupNumber(s, s.matchups[id]!);
 
   it('numbers round-robin matchups within their round and group', () => {
     expect(['a0', 'a1', 'a2', 'a3', 'a4', 'a5'].map(n)).toEqual([1, 2, 1, 2, 1, 2]);

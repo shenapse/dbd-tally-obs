@@ -248,12 +248,12 @@ export function suggestedGameHalf(m: Matchup): { game: number; half: 0 | 1; reas
 }
 
 /**
- * The matchup's number for staff labels ("Match N"), 1-based. A matchup with a round and no explicit
+ * The matchup's number for staff labels ("Matchup N"), 1-based. A matchup with a round and no explicit
  * context (round robin, whose `order` counts across the whole group) is numbered within its round of
  * its stage and group; any other uses `order + 1`, the number bracket labels use. Undefined when the
  * matchup has neither.
  */
-export function matchNumber(state: TournamentState, m: Matchup): number | undefined {
+export function matchupNumber(state: TournamentState, m: Matchup): number | undefined {
   if (m.round === undefined || m.context) return m.order !== undefined ? m.order + 1 : undefined;
   const same = Object.values(state.matchups)
     .filter((x) => x.stageId === m.stageId && (x.groupId ?? '') === (m.groupId ?? '') && x.round === m.round && !x.context)
