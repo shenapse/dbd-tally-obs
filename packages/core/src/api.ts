@@ -336,7 +336,7 @@ export const PrivateEventInfoSchema = z.object({
 export type PrivateEventInfo = z.infer<typeof PrivateEventInfoSchema>;
 
 export const PrivateMatchupInfoSchema = z.object({
-  /** Free text, e.g. "19:30" or "after match 3". */
+  /** Free text, e.g. "19:30" or "after matchup 3". */
   startTime: z.string().max(40).optional(),
   /** Lobby / room details for participants (codes, passwords). */
   lobby: z.string().max(400).optional(),

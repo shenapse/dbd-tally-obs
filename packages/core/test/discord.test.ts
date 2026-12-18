@@ -63,7 +63,7 @@ describe('discordPings / discordMessage', () => {
     expect(p.users).toEqual([U1, U2]);
     expect(p.roles).toEqual([R1]);
     expect(p.line).toBe(`<@&${R1}> <@${U1}> <@${U2}>`);
-    expect(discordMessage(p, 'Match call')).toBe(`<@&${R1}> <@${U1}> <@${U2}>\nMatch call`);
+    expect(discordMessage(p, 'Matchup call')).toBe(`<@&${R1}> <@${U1}> <@${U2}>\nMatchup call`);
     expect(discordMessage(p, 'x', true)).toBe(`[REHEARSAL] <@&${R1}> <@${U1}> <@${U2}>\nx`);
     expect(discordRoom(p)).toBe(DISCORD_MAX_CHARS - p.line.length - 1);
   });

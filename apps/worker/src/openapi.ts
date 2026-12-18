@@ -318,7 +318,7 @@ export function openApiDocument(): Json {
               type: 'object',
               description:
                 'Event config: `name` (I18nText), `mode` (`1v4`|`1v1`), `customMetrics`, `killers` ({id, name, mapIds?}[]; no `mapIds` = any map), ' +
-                '`maps` ({id, name}[]), `pickerPlaysKillerFirst` (rule: the team that picks the killer plays it in the first half), ' +
+                '`maps` ({id, name}[]), `pickerPlaysKillerFirst` (rule: the team that picks the killer plays it in the 1st half), ' +
                 '`hookPenalty` ({enabled, unit}; optional rule-violation penalties, 1v4 only), `defaultBestOf`, `theme`, `sandbox` (rehearsal copy).',
             },
             audienceFormats: {

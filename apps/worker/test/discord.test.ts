@@ -22,7 +22,7 @@ async function fakeDiscord(eventId: string, reply: (c: Call, n: number) => Respo
     inst.discordFetch = async (url, init) => {
       const c = { url, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null };
       calls.push(c);
-      if (c.method === 'GET') return Response.json({ id: '123456789012345678', name: 'Match calls', channel_id: '999999999999999999', token: 'secret' });
+      if (c.method === 'GET') return Response.json({ id: '123456789012345678', name: 'Matchup calls', channel_id: '999999999999999999', token: 'secret' });
       return reply(c, calls.filter((x) => x.method === 'POST').length);
     };
     inst.discordSleep = async () => {};
@@ -49,7 +49,7 @@ async function setup() {
 const put = <T = any>(eventId: string, token: string, path: string, json: unknown) =>
   req<T>(`/api/e/${eventId}${path}`, { method: 'PUT', token, json });
 
-const call = (extra: object = {}) => ({ matchupId: M, callKey: 'call', label: 'Match call', content: 'Team A vs Team B at 19:30', ...extra });
+const call = (extra: object = {}) => ({ matchupId: M, callKey: 'call', label: 'Matchup call', content: 'Team A vs Team B at 19:30', ...extra });
 
 describe('discord', () => {
   it('connects a webhook (organizer/operator), checked with Discord, and never returns the URL', async () => {
@@ -65,7 +65,7 @@ describe('discord', () => {
 
     const ok = await put<DiscordStatus>(s.eventId, s.op.token, '/discord/webhook', { url: HOOK });
     expect(ok.status).toBe(200);
-    expect(ok.body).toEqual({ connected: true, webhookName: 'Match calls', channelId: '999999999999999999', sends: [] });
+    expect(ok.body).toEqual({ connected: true, webhookName: 'Matchup calls', channelId: '999999999999999999', sends: [] });
     expect(calls).toEqual([{ url: HOOK, method: 'GET', body: null }]);
 
     // The URL appears nowhere a client can read it.
@@ -121,7 +121,7 @@ describe('discord', () => {
     await sock.next('discord', (m) => m.connected && m.sends.length === 0);
     const r = await s.op.post<DiscordSendResponse>('/discord/send', call({ content: 'Call @everyone <@555555555555555555>' }));
     expect(r.status).toBe(200);
-    expect(r.body.send).toMatchObject({ actor: s.op.id, matchupId: M, callKey: 'call', label: 'Match call', messageId: 'msg1' });
+    expect(r.body.send).toMatchObject({ actor: s.op.id, matchupId: M, callKey: 'call', label: 'Matchup call', messageId: 'msg1' });
     expect(r.body.status.sends).toEqual([r.body.send]);
     const post = calls.find((c) => c.method === 'POST')!;
     expect(post.url).toBe(`${HOOK}?wait=true`);

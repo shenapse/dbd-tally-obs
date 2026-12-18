@@ -1091,7 +1091,7 @@ export class EventRoom extends DurableObject<Env> {
   }
 
   // -------------------------------------------------------------------------
-  // Discord (participant match calls through a channel webhook)
+  // Discord (participant matchup calls through a channel webhook)
 
   private webhook(): StoredWebhook | null {
     const row = this.sql.exec<{ json: string }>('SELECT json FROM private_kv WHERE key = ?', DISCORD_WEBHOOK_KEY).toArray()[0];

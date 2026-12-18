@@ -1,6 +1,6 @@
 // Copy-paste text for people outside the tool, by audience (not by platform):
-//  - participants: match calls (who plays, when, where, which side), using private staff notes;
-//  - stream audience: half / game / matchup results.
+//  - participants: matchup calls (who plays, when, where, which side), using private staff notes;
+//  - stream audience: half / set / matchup results (sets are `games` in code).
 // Staff define each text's exact wording as a template (see textTemplate.ts); the built-in
 // defaults below are used until they do. Winners appear only when staff declared them.
 
@@ -80,6 +80,7 @@ const FIXED_PLACEHOLDERS: PlaceholderInfo[] = [
   P('statsA', 'game'),
   P('statsB', 'game'),
   P('half', 'half'),
+  P('halfOrdinal', 'half'),
   P('killerTeam', 'half'),
   P('survivorTeam', 'half'),
   P('killerStats', 'half'),
@@ -104,7 +105,7 @@ export function placeholderCatalog(config: Pick<EventConfig, 'mode' | 'customMet
 
 const EN_LISTS = { statItem: '{label}: {value}[[ [{penalty} penalty]]]', statSep: ' / ', shortStatItem: '{value}[[[{penalty} pen.]]]', shortStatSep: '/', playerSep: ', ' };
 const JA_LISTS = { statItem: '{label}：{value}[[［ペナルティ{penalty}］]]', statSep: '／', shortStatItem: '{value}[[[ペナ{penalty}]]]', shortStatSep: '/', playerSep: '、' };
-const EN_GAMES = { gameItem: '[[{ifNoWinner}Set {game}: {killerFirst} plays killer first]]', gameSep: '\n' };
+const EN_GAMES = { gameItem: '[[{ifNoWinner}Set {game}: {killerFirst} plays killer in the 1st half]]', gameSep: '\n' };
 const JA_GAMES = { gameItem: '[[{ifNoWinner}第{game}セット：{killerFirst}が第1試合のキラー側を担当します]]', gameSep: '\n' };
 
 export const DEFAULT_AUDIENCE_FORMATS: readonly TextFormat[] = [
@@ -114,7 +115,7 @@ export const DEFAULT_AUDIENCE_FORMATS: readonly TextFormat[] = [
     level: 'half',
     en: {
       full:
-        '[[[{context}] ]]Set {game} half {half} result | [[Killer pick: {killer}[[ (picked by {pickedBy})]] | ]][[{ifNoKiller}Killer picked by: {pickedBy} | ]]' +
+        '[[[{context}] ]]Set {game} · {halfOrdinal} half result | [[Killer pick: {killer}[[ (picked by {pickedBy})]] | ]][[{ifNoKiller}Killer picked by: {pickedBy} | ]]' +
         'Killer: {killerTeam}[[ ({killerStats})]] | Survivors: {survivorTeam}[[ ({survivorStats})]]',
       short: '[[[{context}] ]]S{game} H{half} | {killerTeam}(K) {killerStats} | {survivorTeam}(S) {survivorStats}',
       ...EN_LISTS,
@@ -136,7 +137,7 @@ export const DEFAULT_AUDIENCE_FORMATS: readonly TextFormat[] = [
     en: {
       full:
         '[[[{context}] ]]Set {game} result | [[Killer pick: {killer}[[ (picked by {pickedBy})]] | ]][[{ifNoKiller}Killer picked by: {pickedBy} | ]]' +
-        '{teamA}[[: {statsA}]] | {teamB}[[: {statsB}]] | [[{gameWinner} wins the set | ]][[{ifDraw}Draw | ]]Series {scoreA}–{scoreB}',
+        '{teamA}[[: {statsA}]] | {teamB}[[: {statsB}]] | [[{gameWinner} wins the set | ]][[{ifDraw}Draw | ]]Matchup {scoreA}–{scoreB}',
       short: '[[[{context}] ]]S{game} | {teamA}[[={statsA}]] | {teamB}[[={statsB}]][[ | {gameWinner} wins]][[ | {ifDraw}Draw]]',
       ...EN_LISTS,
       ...EN_GAMES,
@@ -171,16 +172,16 @@ export const DEFAULT_AUDIENCE_FORMATS: readonly TextFormat[] = [
 export const DEFAULT_PARTICIPANT_FORMATS: readonly TextFormat[] = [
   {
     id: 'call',
-    name: { primary: 'Match call', ja: '対戦案内' },
+    name: { primary: 'Matchup call', ja: '対戦案内' },
     level: 'matchup',
     en: {
       full: [
-        '[{event} | Match call][[ {context}]]',
+        '[{event} | Matchup call][[ {context}]]',
         '{teamA} vs {teamB}',
-        '[[Set {game}[[ half {half}]]',
+        '[[Set {game}[[ · {halfOrdinal} half]]',
         ']][[Killer: {killer}',
         ']][[Map: {map}',
-        ']][[{ifNoHalf}{killerFirst} plays killer first',
+        ']][[{ifNoHalf}{killerFirst} plays killer in the 1st half',
         ']][[Killer: {killerTeam} / Survivors: {survivorTeam}',
         ']][[{ifNoGame}{games}',
         ']][[Start: {startTime}',
@@ -235,6 +236,8 @@ export const formatLang = (f: TextFormat, lang: Lang): TextFormatLang | undefine
 // ---------------- values ----------------
 
 const TBD = { en: 'TBD', ja: '未定' } as const;
+/** `{halfOrdinal}`: the half in English ordinal form, for wording such as "1st half". */
+const HALF_ORDINAL = ['1st', '2nd'] as const;
 
 function teamName(state: TournamentState, m: Matchup, side: AB, lang: Lang): string {
   const id = resolveSlot(state, m, side);
@@ -389,7 +392,7 @@ export function textVars(
   }
 
   // Half
-  Object.assign(v, { half: '', killerTeam: '', survivorTeam: '', killerStats: '', survivorStats: '' });
+  Object.assign(v, { half: '', halfOrdinal: '', killerTeam: '', survivorTeam: '', killerStats: '', survivorStats: '' });
   const h = halfOk ? m.games[scope.game!]!.halves[scope.half!] : undefined;
   if (h?.killer) {
     const ks = h.killer;
@@ -397,11 +400,11 @@ export function textVars(
     const ref = [{ game: scope.game!, half: scope.half! }];
     const kc = credited(state, m, ks, ref, opts.viewTs);
     const sc2 = credited(state, m, ss, ref, opts.viewTs);
-    Object.assign(v, { half: String(scope.half! + 1), killerTeam: names[ks], survivorTeam: names[ss], killerStats: stats(kc), survivorStats: stats(sc2) });
+    Object.assign(v, { half: String(scope.half! + 1), halfOrdinal: HALF_ORDINAL[scope.half!], killerTeam: names[ks], survivorTeam: names[ss], killerStats: stats(kc), survivorStats: stats(sc2) });
     single(kc, 'K');
     single(sc2, 'S');
   } else {
-    if (halfOk) v.half = String(scope.half! + 1);
+    if (halfOk) Object.assign(v, { half: String(scope.half! + 1), halfOrdinal: HALF_ORDINAL[scope.half!] });
     single([], 'K');
     single([], 'S');
   }

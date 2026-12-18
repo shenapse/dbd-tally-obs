@@ -1,4 +1,4 @@
-// Discord delivery of participant match calls (issue #8).
+// Discord delivery of participant matchup calls (issue #8).
 //
 // One participant channel per event, reached through a channel webhook. Mentions are per team
 // (users and roles), kept in the private staff notes. The webhook URL is a secret: the server
@@ -131,7 +131,7 @@ export function parseMentions(src: string, bareKind: DiscordMention['kind']): { 
 /**
  * Identifies "the same call": one text format rendered for one picked scope of a matchup (any
  * language). The scope is the one picked, not the format's level: a matchup-level text still
- * reads the picked set/half (e.g. the built-in match call says "Set 1 half 2").
+ * reads the picked set/half (e.g. the built-in matchup call says "Set 1 · 2nd half").
  */
 export function discordCallKey(formatId: string, game: number | null, half: 0 | 1 | null): string {
   const id = formatId.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 64) || 'text';
