@@ -13,6 +13,7 @@ export const DEFAULT_CONFIG: EventConfig = {
   maps: [],
   pickerPlaysKillerFirst: false,
   hookPenalty: { enabled: false, unit: 0.5 },
+  hookStatsCheck: true,
   defaultBestOf: 3,
   theme: { primary: '#e11d48', accent: '#0ea5e9' },
   sandbox: false,

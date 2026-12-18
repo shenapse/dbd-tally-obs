@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Projector, validateAgainstState, type EventInput, type MetricDef } from '../src';
+import { freshHooksRange, hookStatsIssue, Projector, validateAgainstState, type EventInput, type MetricDef } from '../src';
 import { LogBuilder, basicSetup, fslot, matchup, ref, stage, team, tslot } from './helpers';
 
 const chase: MetricDef = { id: 'chase2', label: { primary: 'C' }, kind: 'time', side: 'survivor', min: 0, max: 60_000 };
@@ -126,6 +126,82 @@ describe('validateAgainstState', () => {
     expect(v({ type: 'game.setMap', payload: { matchupId: 'm1', game: 3, map: 'x' } })).toBe('unknown_game');
     expect(v({ type: 'game.declareWinner', payload: { matchupId: 'm1', game: 0, winner: 'draw' } })).toBeNull();
     expect(v({ type: 'game.declareWinner', payload: { matchupId: 'zz', game: 0, winner: 'a' } })).toBe('unknown_game');
+  });
+
+  describe('hook stages vs fresh hooks (issue #7)', () => {
+    const setStats = (stages: number, fresh: number, half: 0 | 1 = 0): EventInput[] => [
+      { type: 'metric.set', payload: { ref: ref('m1', 0, half), metric: 'hookStages', value: stages } },
+      { type: 'metric.set', payload: { ref: ref('m1', 0, half), metric: 'freshHooks', value: fresh } },
+    ];
+    const declare = (winner: 'a' | 'b' | 'draw' | null, confirmInconsistent?: true): EventInput => ({
+      type: 'game.declareWinner',
+      payload: { matchupId: 'm1', game: 0, winner, ...(confirmInconsistent ? { confirmInconsistent } : {}) },
+    });
+    const on = { mode: '1v4', hookStatsCheck: true } as const;
+    const off = { mode: '1v4', hookStatsCheck: false } as const;
+
+    it('allows ceil(stages / 3) to min(stages, 4) fresh hooks', () => {
+      const table: [number, number, number][] = [
+        [0, 0, 0],
+        [1, 1, 1],
+        [3, 1, 3],
+        [4, 2, 4],
+        [6, 2, 4],
+        [7, 3, 4],
+        [9, 3, 4],
+        [10, 4, 4],
+        [12, 4, 4],
+      ];
+      for (const [stages, min, max] of table) expect(freshHooksRange(on, stages), `${stages}`).toEqual({ min, max });
+      // With the check off (stages without a hook allowed), only "every fresh hook is a stage" is left.
+      expect(freshHooksRange(off, 12)).toEqual({ min: 0, max: 4 });
+      expect(freshHooksRange(off, 2)).toEqual({ min: 0, max: 2 });
+    });
+
+    it('hookStatsIssue: raw values only, 1v4 only', () => {
+      expect(hookStatsIssue(on, { values: {} })).toBeNull();
+      expect(hookStatsIssue(on, { values: { hookStages: 5, freshHooks: 1 } })).toEqual({ hookStages: 5, freshHooks: 1, minFresh: 2, maxFresh: 4 });
+      expect(hookStatsIssue(on, { values: { hookStages: 1, freshHooks: 2 } })).toEqual({ hookStages: 1, freshHooks: 2, minFresh: 1, maxFresh: 1 });
+      expect(hookStatsIssue(off, { values: { hookStages: 5, freshHooks: 1 } })).toBeNull();
+      expect(hookStatsIssue(off, { values: { hookStages: 1, freshHooks: 2 } })).not.toBeNull();
+      expect(hookStatsIssue({ mode: '1v1', hookStatsCheck: true }, { values: { hookStages: 5 } })).toBeNull();
+    });
+
+    it('presses and undo are never checked, in either order', () => {
+      const inc = (metric: string, delta = 1): EventInput => ({ type: 'metric.inc', payload: { ref: r, metric, delta } });
+      expect(v(inc('hookStages'))).toBeNull();
+      expect(v(inc('freshHooks'))).toBeNull();
+      expect(v(inc('hookStages'), setStats(4, 1))).toBeNull();
+      expect(v(inc('freshHooks', -1), setStats(1, 1))).toBeNull();
+      expect(v({ type: 'metric.set', payload: { ref: r, metric: 'hookStages', value: 5 } }, setStats(3, 1))).toBeNull();
+      // Undoing the fresh hook of a first hook leaves 1 stage / 0 fresh.
+      const p = proj(setStats(1, 1));
+      expect(validateAgainstState(p, { type: 'revoke', payload: { seq: p.cursor } })).toBeNull();
+    });
+
+    it('game.declareWinner: inconsistent_stats unless confirmed; clearing is always ok', () => {
+      expect(v(declare('a'), setStats(5, 2))).toBeNull();
+      expect(v(declare('a'), setStats(5, 1))).toBe('inconsistent_stats');
+      expect(v(declare('draw'), setStats(1, 2, 1))).toBe('inconsistent_stats');
+      expect(v(declare('a', true), setStats(5, 1))).toBeNull();
+      expect(v(declare(null), setStats(5, 1))).toBeNull();
+    });
+
+    it('penalties are left out', () => {
+      const penalized: EventInput[] = [
+        { type: 'config.set', payload: { hookPenalty: { enabled: true, unit: 0.5 } } },
+        ...setStats(3, 1),
+        { type: 'half.setKiller', payload: { ref: r, killer: 'a' } },
+        { type: 'half.setPenalty', payload: { ref: r, survivor: 4 } },
+      ];
+      expect(v(declare('a'), penalized)).toBeNull();
+    });
+
+    it('organizer setting: off allows stages without a hook, still refuses more fresh hooks than stages', () => {
+      const offCfg: EventInput = { type: 'config.set', payload: { hookStatsCheck: false } };
+      expect(v(declare('a'), [offCfg, ...setStats(6, 1)])).toBeNull();
+      expect(v(declare('a'), [offCfg, ...setStats(1, 2)])).toBe('inconsistent_stats');
+    });
   });
 
   it('matchup.declareWinner: unknown_matchup', () => {

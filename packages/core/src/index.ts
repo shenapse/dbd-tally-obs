@@ -3,6 +3,7 @@ export * from './schema';
 export * from './metrics';
 export * from './pools';
 export * from './penalties';
+export * from './hookCheck';
 export * from './vocab';
 export * from './reducer';
 export * from './permissions';

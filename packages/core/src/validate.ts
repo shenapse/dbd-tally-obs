@@ -1,3 +1,4 @@
+import { gameHookIssues } from './hookCheck';
 import { metricById } from './metrics';
 import { penaltiesOn } from './penalties';
 import { firstKillerAfter, killerById, mapById, mapsForKiller } from './pools';
@@ -130,8 +131,13 @@ export function validateAgainstState(proj: Projector, ev: EventInput): string | 
       // With a map pool, maps are picked from it (clearing is always fine).
       return ev.payload.map.trim() && s.config.maps.length ? 'map_pool_only' : null;
     }
-    case 'game.declareWinner':
-      return s.matchups[ev.payload.matchupId]?.games[ev.payload.game] ? null : 'unknown_game';
+    case 'game.declareWinner': {
+      const g = s.matchups[ev.payload.matchupId]?.games[ev.payload.game];
+      if (!g) return 'unknown_game';
+      // Declaring (not clearing) a winner checks the set's hook stats, unless staff confirmed the mismatch.
+      if (ev.payload.winner !== null && !ev.payload.confirmInconsistent && gameHookIssues(s.config, g).length) return 'inconsistent_stats';
+      return null;
+    }
     case 'matchup.setLive': {
       const m = s.matchups[ev.payload.matchupId];
       if (!m) return 'unknown_matchup';

@@ -66,6 +66,12 @@ export interface EventConfig {
   /** Event rule: the team that picks the killer of a game plays killer in its first half. */
   pickerPlaysKillerFirst: boolean;
   hookPenalty: HookPenaltyConfig;
+  /**
+   * 1v4: check that hook stages and fresh hooks can happen together when a set winner is declared:
+   * ceil(hookStages / 3) <= freshHooks. Off for rules that give hook stages without a hook (mori,
+   * bleed-out, disconnect). freshHooks <= hookStages is checked either way.
+   */
+  hookStatsCheck: boolean;
   defaultBestOf: number;
   theme: Theme;
   sandbox: boolean;

@@ -16,10 +16,12 @@ async function richSource() {
   const undo = (await i.append({ type: 'revoke', payload: { seq: wrong } })).body.entries[0].seq;
   await i.append({ type: 'revoke', payload: { seq: undo } }); // redo
   await i.append(inc(1, 'hookStages'), { type: 'matchup.setLive', payload: { matchupId: M, live: { game: 0, half: 1 } } });
-  await org.append(
-    { type: 'game.declareWinner', payload: { matchupId: M, game: 0, winner: 'a' } },
+  // 1 hook stage and no fresh hook: staff confirm the mismatch to declare the set winner.
+  const declared = await org.append(
+    { type: 'game.declareWinner', payload: { matchupId: M, game: 0, winner: 'a', confirmInconsistent: true } },
     { type: 'matchup.declareWinner', payload: { matchupId: M, winner: 'a' } },
   );
+  expect(declared.status).toBe(200);
   await org.post(`/links/${inp.link.id}/revoke`);
   return { ...ev, org, inp, cas };
 }
@@ -97,6 +99,18 @@ describe('import', () => {
 
     // The imported event keeps working.
     expect((await imp.append(inc(-1))).status).toBe(200);
+  });
+
+  it('imports logs from before the hook stats check (set winner over mismatched stats, unconfirmed)', async () => {
+    const src = await richSource();
+    const { body: file } = await exportOf(src.eventId, src.organizer.token);
+    const entries = structuredClone(file.entries);
+    const declare = entries.find((e) => e.type === 'game.declareWinner')!;
+    if (declare.type === 'game.declareWinner') delete declare.payload.confirmInconsistent;
+    const r = await importFile({ file: { ...file, entries } });
+    expect(r.status).toBe(201);
+    const snap = (await client(r.body.eventId, r.body.organizer.token).get('/snapshot')).body;
+    expect(snap.state.matchups[M].games[0].declaredWinner).toBe('a');
   });
 
   it('imports as a sandbox that expires', async () => {

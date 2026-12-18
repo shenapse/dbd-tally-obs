@@ -40,6 +40,20 @@ describe('append', () => {
     expect(r3.body.error).toBe('out_of_range');
   });
 
+  it('set winner: inconsistent_stats over mismatched hook stats unless confirmed; counting is never refused', async () => {
+    const { org } = await setup();
+    // A stage pressed before its fresh hook goes through.
+    expect((await org.append({ type: 'half.setKiller', payload: { ref: ref(), killer: 'a' } }, inc(5, 'hookStages'), inc(1, 'freshHooks'))).status).toBe(200);
+    const declare = (extra = {}) => org.append({ type: 'game.declareWinner', payload: { matchupId: M, game: 0, winner: 'a', ...extra } });
+    const r = await declare();
+    expect(r.status).toBe(422);
+    expect(r.body).toEqual({ error: 'inconsistent_stats', index: 0 });
+    expect((await declare({ confirmInconsistent: true })).status).toBe(200);
+    // Organizer rule for stages without a hook (mori, disconnect): the lower bound is off.
+    expect((await org.append({ type: 'config.set', payload: { hookStatsCheck: false } })).status).toBe(200);
+    expect((await declare()).status).toBe(200);
+  });
+
   it('inputters need a claim; claims are exclusive unless forced by staff', async () => {
     const { inp, inp2, op, inpId } = await setup();
     const noClaim = await inp.append(inc());
