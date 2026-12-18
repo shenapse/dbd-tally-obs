@@ -55,7 +55,19 @@ Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an e
   - Lists have per-text settings: how one stat is written (`{label}: {value}[[ [{penalty} penalty]]]`) and the separator between stats (also for the short template), one line of `{games}` and the separator between lines, and the separator between players in `{rosterA}`/`{rosterB}`.
   - Placeholders: matchup `event context teamA teamB shortA shortB scoreA scoreB bestOf matchupWinner rosterA rosterB games` and flags `ifNoMatchupWinner ifNoGame ifNoHalf`; set `game killer map pickedBy killerFirst killerSecond gameWinner statsA statsB A.<metric> B.<metric>` and flags `ifDraw ifNoWinner ifNoKiller`; half `half killerTeam survivorTeam killerStats survivorStats K.<metric> S.<metric>`; participants only `startTime lobby note footer`.
   - Audience formats are part of the event log (`texts.set`), so casters get them (after their delay). Participant formats are private notes (`participantFormats`), as they may hold staff-only text.
-- **Private notes**: start times, lobby details, the participant footer and participant text formats are stored outside the event log. They are visible to staff only and never sent to caster or API links, overlays or the public API.
+- **Private notes**: start times, lobby details, the participant footer, participant text formats and Discord mentions are stored outside the event log. They are visible to staff only and never sent to caster or API links, overlays or the public API.
+
+## Discord match calls
+
+Optional. Participant texts can be sent to one Discord channel through a channel webhook, with both teams mentioned, so nobody has to copy, paste and ping by hand. Copy & paste keeps working without it.
+
+- **Connect** (organizer/operator → Texts → Discord): paste the channel's webhook URL (Discord: channel settings → Integrations → Webhooks). The server checks it with Discord and keeps it to itself: it is never shown again, exported or copied into a rehearsal.
+- **Mentions per team** (organizer/operator → Teams → Edit): paste mentions as Discord shows them (`<@user id>`, `<@&role id>`, several at once), or bare IDs as users or roles.
+- **Send** (organizer/operator, or the inputter holding the matchup): each participant text has a *Send to Discord* button. A confirm shows the final message (the mention line of both teams, then the text as shown, edits included) and who gets pinged. Only those mentions can ping: mentions typed in the text itself never do.
+- **Send calls for a group** (organizer/operator → Texts): one text for every matchup of a stage or group, at each matchup's current set and half, its current set, or the whole matchup, sent one after another within Discord's rate limits. Matchups with an undecided team are skipped.
+- **Repeats**: every send is recorded (who, when, which text, and the set/half it was written for). Sending the same call again warns in the confirm and still allows it; calls already sent start unticked in a group send.
+- **Length**: a message is at most 2000 characters with its mention line. Texts use their short template when the full one would not fit.
+- **Rehearsals** keep the team mentions but not the webhook. A rehearsal can connect a test channel; its messages start with `[REHEARSAL]` and never ping anyone.
 - **PNG export**: casters can save the current scene as a 1920×1080 PNG, with a transparent or solid background.
 - **Overlay layout**: each caster link positions and scales the scoreboard (anchor, offsets, scale).
 
