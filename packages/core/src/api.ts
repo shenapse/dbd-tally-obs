@@ -32,14 +32,23 @@
 //   PUT    /api/e/:id/private/event      PrivateEventInfo → PrivateInfo         (organizer/operator)
 //   PUT    /api/e/:id/private/matchups/:matchupId  PrivateMatchupInfo → PrivateInfo
 //                                        (organizer/operator, or the inputter holding the claim)
+//   PUT    /api/e/:id/private/teams/:teamId    PrivateTeamInfo → PrivateInfo  (organizer/operator)
 //   Private notes are NOT part of the event log: never delayed, never visible to caster/api roles.
-//   Changes are pushed to staff sockets as {type:'private'}. Rehearsal copies copy `event` only.
+//   Changes are pushed to staff sockets as {type:'private'}. Rehearsal copies copy `event` and
+//   `teams` (Discord mentions), never matchup notes.
+//   GET    /api/e/:id/discord            → DiscordStatus                        (staff)
+//   PUT    /api/e/:id/discord/webhook    DiscordWebhookRequest → DiscordStatus  (organizer/operator)
+//   POST   /api/e/:id/discord/send       DiscordSendRequest → DiscordSendResponse
+//                                        (organizer/operator, or the inputter holding the claim)
+//   The webhook URL is write-only: it is never returned, exported or copied into a rehearsal.
+//   Status changes are pushed to staff sockets as {type:'discord'}.
 //
 // Sandbox (rehearsal) events expire: after `expiresAt` they answer 410 `expired` and are purged
 // by a scheduled job.
 
 import { z } from 'zod';
 import type { CasterState } from './delay';
+import { PrivateTeamInfoSchema, type DiscordStatus } from './discord';
 import { EventInputSchema, I18nTextSchema, IdSchema, TextFormatListSchema, type EventInput, type LogEntry } from './schema';
 import type { I18nText, Mode, Role, TournamentState } from './types';
 
@@ -170,6 +179,7 @@ export type WsServerMessage =
   | { type: 'claims'; claims: ClaimInfo[] }
   | ({ type: 'caster' } & CasterResponse)
   | ({ type: 'private' } & PrivateInfo)
+  | ({ type: 'discord' } & DiscordStatus)
   | { type: 'error'; error: string; message?: string }
   | { type: 'pong' };
 
@@ -337,6 +347,8 @@ export type PrivateMatchupInfo = z.infer<typeof PrivateMatchupInfoSchema>;
 export const PrivateInfoSchema = z.object({
   event: PrivateEventInfoSchema,
   matchups: z.record(IdSchema, PrivateMatchupInfoSchema),
+  /** Discord mentions per team (absent in exports from older versions). */
+  teams: z.record(IdSchema, PrivateTeamInfoSchema).default({}),
 });
 export type PrivateInfo = z.infer<typeof PrivateInfoSchema>;
-export const emptyPrivateInfo = (): PrivateInfo => ({ event: {}, matchups: {} });
+export const emptyPrivateInfo = (): PrivateInfo => ({ event: {}, matchups: {}, teams: {} });
