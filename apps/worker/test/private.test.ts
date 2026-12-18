@@ -30,11 +30,11 @@ const put = (eventId: string, token: string, path: string, json: unknown) =>
 describe('private notes', () => {
   it('staff read and write; organizer/operator edit event notes; inputters need the claim', async () => {
     const s = await setup();
-    expect((await s.org.get('/private')).body).toEqual({ event: {}, matchups: {} });
+    expect((await s.org.get('/private')).body).toEqual({ event: {}, matchups: {}, teams: {} });
 
     const ev = await put(s.eventId, s.op.token, '/event', FOOTER);
     expect(ev.status).toBe(200);
-    expect(ev.body).toEqual({ event: FOOTER, matchups: {} });
+    expect(ev.body).toEqual({ event: FOOTER, matchups: {}, teams: {} });
     const denied = await put(s.eventId, s.inp.token, '/event', FOOTER);
     expect(denied.status).toBe(403);
     expect(denied.body.error).toBe('forbidden');
@@ -45,7 +45,7 @@ describe('private notes', () => {
     expect((await s.inp.post('/claims', { matchupId: M })).status).toBe(200);
     const ok = await put(s.eventId, s.inp.token, `/matchups/${M}`, LOBBY);
     expect(ok.status).toBe(200);
-    expect(ok.body).toEqual({ event: FOOTER, matchups: { [M]: LOBBY } });
+    expect(ok.body).toEqual({ event: FOOTER, matchups: { [M]: LOBBY }, teams: {} });
     // Another inputter (no claim) cannot; operator and organizer can.
     expect((await put(s.eventId, s.inp2.token, `/matchups/${M}`, {})).body.error).toBe('claim_required');
     expect((await put(s.eventId, s.organizer.token, `/matchups/${M}`, { lobby: 'new' })).status).toBe(200);
@@ -64,8 +64,8 @@ describe('private notes', () => {
 
     // Empty object deletes.
     const del = await put(s.eventId, s.op.token, `/matchups/${M}`, {});
-    expect(del.body).toEqual({ event: FOOTER, matchups: {} });
-    expect((await put(s.eventId, s.organizer.token, '/event', {})).body).toEqual({ event: {}, matchups: {} });
+    expect(del.body).toEqual({ event: FOOTER, matchups: {}, teams: {} });
+    expect((await put(s.eventId, s.organizer.token, '/event', {})).body).toEqual({ event: {}, matchups: {}, teams: {} });
   });
 
   it('never reaches caster/api roles or the event log', async () => {
@@ -94,9 +94,10 @@ describe('private notes', () => {
     await staff.next('welcome');
     await staff.next('log');
     await staff.next('claims');
-    expect(await staff.next('private')).toEqual({ type: 'private', event: FOOTER, matchups: {} });
-    // `private` follows `claims` on auth.
-    expect(staff.messages.map((m) => m.type)).toEqual(['welcome', 'log', 'claims', 'private']);
+    expect(await staff.next('private')).toEqual({ type: 'private', event: FOOTER, matchups: {}, teams: {} });
+    // `private` follows `claims` on auth, then the Discord status.
+    await staff.next('discord');
+    expect(staff.messages.map((m) => m.type)).toEqual(['welcome', 'log', 'claims', 'private', 'discord']);
 
     const others = [];
     for (const token of [s.cas.token, s.api.token]) {
@@ -107,7 +108,7 @@ describe('private notes', () => {
     }
 
     await put(s.eventId, s.op.token, `/matchups/${M}`, LOBBY);
-    expect(await staff.next('private')).toEqual({ type: 'private', event: FOOTER, matchups: { [M]: LOBBY } });
+    expect(await staff.next('private')).toEqual({ type: 'private', event: FOOTER, matchups: { [M]: LOBBY }, teams: {} });
     await settle();
     for (const o of others) {
       expect(o.messages.some((m) => m.type === 'private')).toBe(false);
@@ -122,7 +123,7 @@ describe('private notes', () => {
 
     const res = await SELF.fetch(`${ORIGIN}/api/e/${s.eventId}/export`, { headers: { Authorization: `Bearer ${s.organizer.token}` } });
     const file = (await res.json()) as ExportFile;
-    expect(file.private).toEqual({ event: FOOTER, matchups: { [M]: LOBBY } });
+    expect(file.private).toEqual({ event: FOOTER, matchups: { [M]: LOBBY }, teams: {} });
 
     const withGhost = { ...file, private: { event: FOOTER, matchups: { [M]: LOBBY, ghost: { note: 'gone' } } } };
     const imp = await req<CreateEventResponse>('/api/admin/import', { method: 'POST', token: ADMIN_KEY, json: { file: withGhost } });
@@ -130,19 +131,21 @@ describe('private notes', () => {
     expect((await client(imp.body.eventId, imp.body.organizer.token).get('/private')).body).toEqual({
       event: FOOTER,
       matchups: { [M]: LOBBY },
+      teams: {},
     });
 
     // Older exports without `private` import fine.
     const { private: _omit, ...old } = file;
     const imp2 = await req<CreateEventResponse>('/api/admin/import', { method: 'POST', token: ADMIN_KEY, json: { file: old } });
     expect(imp2.status).toBe(201);
-    expect((await client(imp2.body.eventId, imp2.body.organizer.token).get('/private')).body).toEqual({ event: {}, matchups: {} });
+    expect((await client(imp2.body.eventId, imp2.body.organizer.token).get('/private')).body).toEqual({ event: {}, matchups: {}, teams: {} });
 
     const reh = await s.org.post<RehearsalResponse>('/rehearsal', {});
     expect(reh.status).toBe(201);
     expect((await client(reh.body.eventId, reh.body.organizer.token).get('/private')).body).toEqual({
       event: FOOTER,
       matchups: {},
+      teams: {},
     });
   });
 });

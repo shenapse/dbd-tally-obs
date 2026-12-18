@@ -10,6 +10,14 @@ import {
   OVERLAY_ANCHORS,
   PrivateEventInfoSchema,
   PrivateMatchupInfoSchema,
+  PrivateTeamInfoSchema,
+  DiscordSendRequestSchema,
+  DiscordWebhookRequestSchema,
+  DISCORD_ERRORS,
+  DISCORD_MAX_CHARS,
+  charCount,
+  discordMessage,
+  discordPings,
   Projector,
   REHEARSAL_DEFAULT_TTL_HOURS,
   ROLES,
@@ -45,6 +53,10 @@ import {
   type PrivateEventInfo,
   type PrivateInfo,
   type PrivateMatchupInfo,
+  type PrivateTeamInfo,
+  type DiscordSend,
+  type DiscordSendResponse,
+  type DiscordStatus,
   type Role,
   type SnapshotResponse,
   type TournamentState,
@@ -118,6 +130,8 @@ export interface CopySource {
   links: LinkInfo[];
   /** Event-level private notes (copied into the rehearsal; matchup notes are not). */
   privateEvent: PrivateEventInfo;
+  /** Discord mentions per team (copied; the webhook URL is not). */
+  privateTeams: Record<string, PrivateTeamInfo>;
 }
 
 /** Initialise a new room from a list of events (rehearsal copies). */
@@ -131,6 +145,8 @@ export interface SeedRequest {
   expiresAt?: number | null;
   /** Event-level private notes to start with. */
   privateEvent?: PrivateEventInfo;
+  /** Discord mentions per team to start with (only for teams in `events`). */
+  privateTeams?: Record<string, PrivateTeamInfo>;
 }
 export interface SeedResult {
   organizer: { linkId: string; token: string };
@@ -219,7 +235,18 @@ export const BODY_LIMITS = {
   small: 4 * 1024,
   privateEvent: 256 * 1024,
   privateMatchup: 4 * 1024,
+  privateTeam: 8 * 1024,
+  discordSend: 16 * 1024,
 } as const;
+
+/** Discord sends per link: token bucket (burst, refill per second). Discord's own limits apply too. */
+export const DISCORD_SEND_BURST = 30;
+export const DISCORD_SEND_PER_SEC = 0.5;
+/** Discord rate limits up to this long are waited out by the server; longer ones go back to the client. */
+export const DISCORD_MAX_SERVER_WAIT_MS = 3_000;
+/** Send records kept per event. */
+export const DISCORD_SENDS_KEPT = 1_000;
+const DISCORD_TIMEOUT_MS = 10_000;
 
 /** Appends per link: token bucket (burst, refill per second). */
 export const APPEND_BURST = 50;
@@ -232,6 +259,15 @@ export const WS_CLOSE_RATE_LIMITED = 4008;
 const HOUR_MS = 3_600_000;
 const PRIVATE_EVENT_KEY = 'event';
 const PRIVATE_MATCHUP_PREFIX = 'matchup:';
+const PRIVATE_TEAM_PREFIX = 'team:';
+/** Secret: in private_kv, but never part of PrivateInfo. */
+const DISCORD_WEBHOOK_KEY = 'discord:webhook';
+
+interface StoredWebhook {
+  url: string;
+  name?: string;
+  channelId?: string;
+}
 
 // ---------------------------------------------------------------------------
 
@@ -253,6 +289,14 @@ export class EventRoom extends DurableObject<Env> {
   readonly appendBuckets = new TokenBuckets(APPEND_BURST, APPEND_PER_SEC);
   /** Client messages per socket (in memory). */
   readonly wsFlood = new FloodCounter<WebSocket>(WS_MAX_MSGS_PER_SEC);
+  /** Discord sends per link (in memory). */
+  readonly discordBuckets = new TokenBuckets(DISCORD_SEND_BURST, DISCORD_SEND_PER_SEC);
+  /** Calls being sent right now (matchupId + callKey), so two staff can't send one call twice at once. */
+  private discordInFlight = new Set<string>();
+  /** Test hook: outbound requests to Discord. */
+  discordFetch: (input: string, init?: RequestInit) => Promise<Response> = (input, init) => fetch(input, init);
+  /** Test hook: how the server waits out a short Discord rate limit. */
+  discordSleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms));
 
   /** Test hook: added to the wall clock. */
   clockOffsetMs = 0;
@@ -275,6 +319,11 @@ export class EventRoom extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS claims (matchup_id TEXT PRIMARY KEY, link_id TEXT NOT NULL, since INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS caster_state (link_id TEXT PRIMARY KEY, json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS private_kv (key TEXT PRIMARY KEY, json TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS discord_sends (
+        id TEXT PRIMARY KEY, ts INTEGER NOT NULL, actor TEXT NOT NULL, matchup_id TEXT NOT NULL,
+        call_key TEXT NOT NULL, label TEXT NOT NULL, message_id TEXT, rehearsal INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS discord_sends_ts ON discord_sends (ts);
     `);
     // Rooms created before links.imported existed.
     const cols = this.sql.exec<{ name: string }>('PRAGMA table_info(links)').toArray();
@@ -375,11 +424,13 @@ export class EventRoom extends DurableObject<Env> {
   /** Private staff notes (never part of the log). */
   private privateInfo(): PrivateInfo {
     if (!this.privateCache) {
-      const info: PrivateInfo = { event: {}, matchups: {} };
+      const info: PrivateInfo = { event: {}, matchups: {}, teams: {} };
       for (const r of this.sql.exec<{ key: string; json: string }>('SELECT key, json FROM private_kv ORDER BY key')) {
         if (r.key === PRIVATE_EVENT_KEY) info.event = JSON.parse(r.json) as PrivateEventInfo;
         else if (r.key.startsWith(PRIVATE_MATCHUP_PREFIX)) {
           info.matchups[r.key.slice(PRIVATE_MATCHUP_PREFIX.length)] = JSON.parse(r.json) as PrivateMatchupInfo;
+        } else if (r.key.startsWith(PRIVATE_TEAM_PREFIX)) {
+          info.teams[r.key.slice(PRIVATE_TEAM_PREFIX.length)] = JSON.parse(r.json) as PrivateTeamInfo;
         }
       }
       this.privateCache = info;
@@ -436,6 +487,7 @@ export class EventRoom extends DurableObject<Env> {
         state: this.projector().state,
         links: [...this.links().values()].map(linkInfo),
         privateEvent: this.privateInfo().event,
+        privateTeams: this.privateInfo().teams,
       };
     });
   }
@@ -466,6 +518,12 @@ export class EventRoom extends DurableObject<Env> {
         this.writeMeta(req.eventId, req.expiresAt ?? null);
       });
       if (events.length) this.commit(events, org.link.id);
+      // Team mentions, for teams the seed created (the webhook URL is never copied).
+      const teams = this.projector().state.teams;
+      for (const [teamId, info] of Object.entries(req.privateTeams ?? {})) {
+        const p = PrivateTeamInfoSchema.safeParse(info);
+        if (teams[teamId] && p.success) this.putPrivate(PRIVATE_TEAM_PREFIX + teamId, p.data);
+      }
       return {
         organizer: { linkId: org.link.id, token: org.token },
         links: extra.map(({ link, token }) => ({ link: linkInfo(link), token })),
@@ -546,6 +604,9 @@ export class EventRoom extends DurableObject<Env> {
         privRows.push([PRIVATE_EVENT_KEY, priv.event]);
         for (const [m, info] of Object.entries(priv.matchups)) {
           if (proj.state.matchups[m]) privRows.push([PRIVATE_MATCHUP_PREFIX + m, info]);
+        }
+        for (const [teamId, info] of Object.entries(priv.teams ?? {})) {
+          if (proj.state.teams[teamId]) privRows.push([PRIVATE_TEAM_PREFIX + teamId, info]);
         }
       }
 
@@ -741,6 +802,28 @@ export class EventRoom extends DurableObject<Env> {
           return json(
             this.putPrivateMatchup(link, decodePart(parts[2]!), await readJson(req, BODY_LIMITS.privateMatchup)),
           );
+        }
+        if (parts.length === 3 && parts[1] === 'teams') {
+          requireOrganizerOrOperator(link);
+          return json(this.putPrivateTeam(decodePart(parts[2]!), await readJson(req, BODY_LIMITS.privateTeam)));
+        }
+        break;
+      case 'GET discord':
+        if (parts.length === 1) {
+          requireStaff(link);
+          return json(this.discordStatus());
+        }
+        break;
+      case 'PUT discord':
+        if (parts.length === 2 && parts[1] === 'webhook') {
+          requireOrganizerOrOperator(link);
+          return json(await this.putDiscordWebhook(await readJson(req, BODY_LIMITS.small)));
+        }
+        break;
+      case 'POST discord':
+        if (parts.length === 2 && parts[1] === 'send') {
+          requireStaff(link);
+          return json(await this.discordSend(link, await readJson(req, BODY_LIMITS.discordSend)));
         }
         break;
     }
@@ -991,12 +1074,191 @@ export class EventRoom extends DurableObject<Env> {
     return this.broadcastPrivate();
   }
 
+  private putPrivateTeam(teamId: string, body: unknown): PrivateInfo {
+    if (!idSchema.safeParse(teamId).success || !this.projector().state.teams[teamId]) fail(422, 'unknown_team');
+    const p = PrivateTeamInfoSchema.safeParse(body);
+    if (!p.success) fail(400, 'invalid_request', { message: issueMessage(p.error!) });
+    this.putPrivate(PRIVATE_TEAM_PREFIX + teamId, p.data!.mentions.length ? p.data! : {});
+    return this.broadcastPrivate();
+  }
+
   /** Push the private notes to every staff socket (never caster/api). Returns them. */
   private broadcastPrivate(): PrivateInfo {
     const info = this.privateInfo();
     const msg: WsServerMessage = { type: 'private', ...info };
     for (const { ws, att } of this.sockets()) if (att.authed && isStaff(att.role)) send(ws, msg);
     return info;
+  }
+
+  // -------------------------------------------------------------------------
+  // Discord (participant match calls through a channel webhook)
+
+  private webhook(): StoredWebhook | null {
+    const row = this.sql.exec<{ json: string }>('SELECT json FROM private_kv WHERE key = ?', DISCORD_WEBHOOK_KEY).toArray()[0];
+    return row ? (JSON.parse(row.json) as StoredWebhook) : null;
+  }
+
+  private discordStatus(): DiscordStatus {
+    const hook = this.webhook();
+    const sends = this.sql
+      .exec<{ id: string; ts: number; actor: string; matchup_id: string; call_key: string; label: string; message_id: string | null; rehearsal: number }>(
+        'SELECT * FROM discord_sends ORDER BY ts DESC, rowid DESC',
+      )
+      .toArray()
+      .map(
+        (r): DiscordSend => ({
+          id: r.id,
+          ts: r.ts,
+          actor: r.actor,
+          matchupId: r.matchup_id,
+          callKey: r.call_key,
+          label: r.label,
+          ...(r.message_id ? { messageId: r.message_id } : {}),
+          ...(r.rehearsal ? { rehearsal: true } : {}),
+        }),
+      );
+    return {
+      connected: !!hook,
+      ...(hook?.name ? { webhookName: hook.name } : {}),
+      ...(hook?.channelId ? { channelId: hook.channelId } : {}),
+      sends,
+    };
+  }
+
+  private broadcastDiscord(): DiscordStatus {
+    const status = this.discordStatus();
+    const msg: WsServerMessage = { type: 'discord', ...status };
+    for (const { ws, att } of this.sockets()) if (att.authed && isStaff(att.role)) send(ws, msg);
+    return status;
+  }
+
+  /** Request to Discord with a timeout; network failures become 502 discord_error. */
+  private async callDiscord(url: string, init: RequestInit = {}): Promise<Response> {
+    try {
+      return await this.discordFetch(url, { ...init, signal: AbortSignal.timeout(DISCORD_TIMEOUT_MS) });
+    } catch (e) {
+      return fail(502, DISCORD_ERRORS.failed, { message: e instanceof Error ? e.message : 'network error' });
+    }
+  }
+
+  /** Connect (checked with Discord first), replace or (url: null) disconnect the webhook. */
+  private async putDiscordWebhook(body: unknown): Promise<DiscordStatus> {
+    const p = DiscordWebhookRequestSchema.safeParse(body);
+    if (!p.success) fail(400, DISCORD_ERRORS.invalidWebhook, { message: issueMessage(p.error!) });
+    const url = p.data!.url;
+    if (url === null) {
+      this.sql.exec('DELETE FROM private_kv WHERE key = ?', DISCORD_WEBHOOK_KEY);
+      return this.broadcastDiscord();
+    }
+    const res = await this.callDiscord(url);
+    if (!res.ok) fail(422, DISCORD_ERRORS.invalidWebhook, { message: `Discord answered ${res.status}` });
+    const info = (await res.json().catch(() => ({}))) as { name?: unknown; channel_id?: unknown };
+    const stored: StoredWebhook = {
+      url,
+      ...(typeof info.name === 'string' ? { name: info.name.slice(0, 100) } : {}),
+      ...(typeof info.channel_id === 'string' ? { channelId: info.channel_id.slice(0, 32) } : {}),
+    };
+    this.sql.exec(
+      'INSERT INTO private_kv (key, json) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET json = excluded.json',
+      DISCORD_WEBHOOK_KEY,
+      JSON.stringify(stored),
+    );
+    return this.broadcastDiscord();
+  }
+
+  /**
+   * Send one participant call: the mention line of both teams, then the text as staff send it.
+   * Only the teams' mentions may ping (none from a rehearsal copy). A call that was already sent
+   * needs `resend: true`.
+   */
+  private async discordSend(link: Link, body: unknown): Promise<DiscordSendResponse> {
+    const p = DiscordSendRequestSchema.safeParse(body);
+    if (!p.success) fail(400, 'invalid_request', { message: issueMessage(p.error!) });
+    const req = p.data!;
+    const state = this.projector().state;
+    if (!state.matchups[req.matchupId]) fail(422, 'unknown_matchup');
+    if (link.role === 'inputter') {
+      if (this.claims().get(req.matchupId)?.linkId !== link.id) fail(403, 'claim_required');
+    } else requireOrganizerOrOperator(link);
+    const hook = this.webhook();
+    if (!hook) fail(409, DISCORD_ERRORS.notConnected);
+
+    const rehearsal = !!state.config.sandbox;
+    const pings = discordPings(state, this.privateInfo(), req.matchupId);
+    const content = discordMessage(pings, req.content, rehearsal);
+    if (charCount(content) > DISCORD_MAX_CHARS) fail(422, DISCORD_ERRORS.tooLong, { message: `${charCount(content)} > ${DISCORD_MAX_CHARS}` });
+
+    const key = `${req.matchupId} ${req.callKey}`;
+    if (!req.resend) {
+      const prev = this.sql
+        .exec<{ ts: number }>(
+          'SELECT ts FROM discord_sends WHERE matchup_id = ? AND call_key = ? ORDER BY ts DESC LIMIT 1',
+          req.matchupId,
+          req.callKey,
+        )
+        .toArray()[0];
+      if (prev) fail(409, DISCORD_ERRORS.alreadySent);
+    }
+    if (this.discordInFlight.has(key)) fail(409, DISCORD_ERRORS.inProgress);
+    const wait = this.discordBuckets.take(link.id, this.now());
+    if (wait > 0) throw new HttpError(429, { error: 'rate_limited' }, { 'Retry-After': String(wait) });
+
+    this.discordInFlight.add(key);
+    try {
+      const payload = JSON.stringify({
+        content,
+        allowed_mentions: rehearsal ? { parse: [] } : { parse: [], users: pings.users, roles: pings.roles },
+      });
+      const post = () =>
+        this.callDiscord(`${hook!.url}?wait=true`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload });
+      let res = await post();
+      if (res.status === 429) {
+        const ms = await retryAfterMs(res);
+        if (ms > DISCORD_MAX_SERVER_WAIT_MS) {
+          throw new HttpError(429, { error: DISCORD_ERRORS.rateLimited, message: String(ms) }, { 'Retry-After': String(Math.ceil(ms / 1000)) });
+        }
+        await this.discordSleep(ms);
+        res = await post();
+        if (res.status === 429) {
+          const again = await retryAfterMs(res);
+          throw new HttpError(429, { error: DISCORD_ERRORS.rateLimited, message: String(again) }, { 'Retry-After': String(Math.ceil(again / 1000)) });
+        }
+      }
+      if (!res.ok) {
+        const detail = await res.text().catch(() => '');
+        fail(502, DISCORD_ERRORS.failed, { message: `Discord answered ${res.status}${detail ? `: ${detail.slice(0, 200)}` : ''}` });
+      }
+      const msg = (await res.json().catch(() => ({}))) as { id?: unknown };
+      if (this.purged) fail(410, 'expired');
+      const sent: DiscordSend = {
+        id: randomHex(8),
+        ts: this.now(),
+        actor: link.id,
+        matchupId: req.matchupId,
+        callKey: req.callKey,
+        label: req.label,
+        ...(typeof msg.id === 'string' ? { messageId: msg.id.slice(0, 32) } : {}),
+        ...(rehearsal ? { rehearsal: true } : {}),
+      };
+      this.sql.exec(
+        'INSERT INTO discord_sends (id, ts, actor, matchup_id, call_key, label, message_id, rehearsal) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        sent.id,
+        sent.ts,
+        sent.actor,
+        sent.matchupId,
+        sent.callKey,
+        sent.label,
+        sent.messageId ?? null,
+        rehearsal ? 1 : 0,
+      );
+      this.sql.exec(
+        'DELETE FROM discord_sends WHERE id NOT IN (SELECT id FROM discord_sends ORDER BY ts DESC, rowid DESC LIMIT ?)',
+        DISCORD_SENDS_KEPT,
+      );
+      return { send: sent, status: this.broadcastDiscord() };
+    } finally {
+      this.discordInFlight.delete(key);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1247,6 +1509,7 @@ export class EventRoom extends DurableObject<Env> {
     if (isStaff(link.role)) {
       send(ws, { type: 'claims', claims: this.claimInfos() });
       send(ws, { type: 'private', ...this.privateInfo() });
+      send(ws, { type: 'discord', ...this.discordStatus() });
     }
     if (link.role === 'caster') send(ws, { type: 'caster', ...this.casterResponse(link.id) });
     this.scheduleAlarm();
@@ -1384,6 +1647,13 @@ function issueMessage(err: z.ZodError): string {
 }
 
 /** Parse a JSON body of at most `maxBytes` (413 `payload_too_large`, 400 `invalid_json`). */
+/** Discord's wait for a 429, in ms (JSON `retry_after` in seconds, else the Retry-After header). */
+async function retryAfterMs(res: Response): Promise<number> {
+  const body = (await res.json().catch(() => ({}))) as { retry_after?: unknown };
+  const sec = typeof body.retry_after === 'number' ? body.retry_after : Number(res.headers.get('Retry-After') ?? 1);
+  return Math.max(0, Math.ceil((Number.isFinite(sec) ? sec : 1) * 1000));
+}
+
 async function readJson(req: Request, maxBytes: number): Promise<unknown> {
   const len = Number(req.headers.get('Content-Length') ?? 0);
   if (len > maxBytes) fail(413, 'payload_too_large');
