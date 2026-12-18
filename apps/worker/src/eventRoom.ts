@@ -23,6 +23,7 @@ import {
   ROLES,
   SCENES,
   TOKEN_RE,
+  WS_CLOSE,
   annotateUndone,
   authorize,
   defaultLayout,
@@ -640,7 +641,52 @@ export class EventRoom extends DurableObject<Env> {
     });
   }
 
-  /** Expired sandbox: close every socket and wipe all storage (log, links, alarm). */
+  /**
+   * Organizer delete, step 1: check the organizer token and the typed name. The worker then marks
+   * the registry and calls `markDeleted` on this room and its rehearsal copies.
+   */
+  async authorizeDelete(token: string | null, name: string): Promise<RpcResult<{ ok: true }>> {
+    return this.rpc(async () => {
+      this.assertLive();
+      const link = await this.linkByToken(token);
+      if (!link) fail(401, 'unauthorized');
+      requireRole(link!, 'organizer');
+      const n = this.projector().state.config.name;
+      const typed = name.trim();
+      const names = [n.primary, n.en, n.ja].filter((x): x is string => !!x?.trim()).map((x) => x.trim());
+      if (!typed || !names.includes(typed)) fail(400, 'name_mismatch');
+      return { ok: true as const };
+    });
+  }
+
+  /**
+   * Soft delete: from now on every request answers 410 `deleted` and open sockets are closed.
+   * Storage stays until `purge()`, so `restore()` can undo it. Idempotent (keeps the first time).
+   */
+  async markDeleted(at: number): Promise<void> {
+    if (this.purged || !this.meta('eventId')) return;
+    if (this.meta('deletedAt') === null) {
+      this.sql.exec('INSERT INTO meta (key, value) VALUES (?, ?)', 'deletedAt', String(at));
+    }
+    for (const ws of this.ctx.getWebSockets()) {
+      send(ws, { type: 'error', error: 'deleted' });
+      try {
+        ws.close(WS_CLOSE.deleted, 'deleted');
+      } catch {
+        // already closed
+      }
+    }
+    await this.ctx.storage.deleteAlarm();
+  }
+
+  /** Undo `markDeleted`. False if the room was already wiped (or never existed). */
+  async restore(): Promise<boolean> {
+    if (this.purged || !this.meta('eventId')) return false;
+    this.sql.exec('DELETE FROM meta WHERE key = ?', 'deletedAt');
+    return true;
+  }
+
+  /** Expired sandbox or deleted event: close every socket and wipe all storage (log, links, alarm). */
   async purge(): Promise<void> {
     if (this.purged) return;
     this.purged = true;
@@ -676,6 +722,11 @@ export class EventRoom extends DurableObject<Env> {
   private assertLive(): void {
     if (this.purged) fail(410, 'expired');
     if (!this.meta('eventId')) fail(404, 'unknown_event');
+    if (this.isDeleted()) fail(410, 'deleted');
+  }
+
+  private isDeleted(): boolean {
+    return this.meta('deletedAt') !== null;
   }
 
   /** Marks the room initialised. Call inside a transaction with the rest of the initial data. */
@@ -1455,6 +1506,14 @@ export class EventRoom extends DurableObject<Env> {
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     if (this.purged) return;
+    if (this.isDeleted()) {
+      try {
+        ws.close(WS_CLOSE.deleted, 'deleted');
+      } catch {
+        // already closed
+      }
+      return;
+    }
     if (!this.wsFlood.hit(ws, this.now())) {
       send(ws, { type: 'error', error: 'rate_limited' });
       try {
@@ -1533,7 +1592,7 @@ export class EventRoom extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
-    if (this.purged) return;
+    if (this.purged || this.isDeleted()) return;
     const now = this.now();
     for (const { ws, att } of this.sockets()) {
       if (!att.authed) {

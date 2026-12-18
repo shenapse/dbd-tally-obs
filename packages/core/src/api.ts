@@ -6,7 +6,10 @@
 //
 // Admin:
 //   POST /api/admin/events               Bearer ADMIN_KEY  CreateEventRequest → CreateEventResponse
-//   GET  /api/admin/events               Bearer ADMIN_KEY  → { events: RegistryEntry[] }
+//   GET  /api/admin/events               Bearer ADMIN_KEY  → { events: RegistryEntry[] }   (deleted ones included)
+//   DELETE /api/admin/events/:id         Bearer ADMIN_KEY  → DeleteEventResponse   soft delete (grace period)
+//   POST /api/admin/events/:id/restore   Bearer ADMIN_KEY  → { restored: string[] }  undo a delete in the grace period
+//   POST /api/admin/events/:id/purge     Bearer ADMIN_KEY  → { purged: string[] }    wipe a deleted event now
 // Event (Bearer link token):
 //   GET    /api/e/:id/me                 → MeResponse
 //   GET    /api/e/:id/log?after=N[&delay=ms]  → LogResponse   (delay param only for role 'api'; ≥ link minimum)
@@ -26,6 +29,7 @@
 //   GET    /api/e/:id/actors             → ActorsResponse                       (staff)  link id → label/role for history
 //   GET    /api/e/:id/export             → ExportFile                           (organizer)
 //   POST   /api/e/:id/rehearsal          RehearsalRequest → RehearsalResponse   (organizer)  sandbox copy of the structure
+//   DELETE /api/e/:id                    DeleteEventRequest → DeleteEventResponse (organizer)  soft delete (grace period)
 //   POST   /api/admin/import             Bearer ADMIN_KEY  ImportRequest → CreateEventResponse
 //   GET    /api/openapi.json             OpenAPI 3.1 description of the public API (no auth)
 //   GET    /api/e/:id/private            → PrivateInfo                          (staff)
@@ -45,6 +49,9 @@
 //
 // Sandbox (rehearsal) events expire: after `expiresAt` they answer 410 `expired` and are purged
 // by a scheduled job.
+// Deleted events (by the admin or the organizer) answer 410 `deleted` at once. The admin can
+// restore them for DELETE_GRACE_DAYS; then the scheduled job wipes them. Deleting an event also
+// deletes its rehearsal copies (and restoring it restores the copies deleted with it).
 
 import { z } from 'zod';
 import type { CasterState } from './delay';
@@ -69,7 +76,33 @@ export interface RegistryEntry {
   sandboxOf?: string | null;
   /** ms epoch after which a sandbox event is gone. */
   expiresAt?: number | null;
+  /** ms epoch of a delete; null while the event is live. */
+  deletedAt?: number | null;
+  /** Who deleted it: the admin, the organizer, or `cascade` (its source event was deleted). */
+  deletedBy?: DeletedBy | null;
+  /** For `cascade`: the event whose delete took this one with it. */
+  deletedWith?: string | null;
+  /** ms epoch when a deleted event is wiped for good. */
+  purgeAt?: number | null;
 }
+
+export type DeletedBy = 'admin' | 'organizer' | 'cascade';
+/** Days a deleted event is kept (restorable by the admin) before it is wiped. */
+export const DELETE_GRACE_DAYS = 7;
+export const DELETE_GRACE_MS = DELETE_GRACE_DAYS * 24 * 3_600_000;
+
+/** Organizer delete: `name` must equal one of the event's names (primary, EN or JA), trimmed. */
+export interface DeleteEventRequest {
+  name: string;
+}
+export const DeleteEventRequestSchema = z.object({ name: z.string().max(200) });
+export interface DeleteEventResponse {
+  /** The event and its rehearsal copies that were deleted by this call. */
+  deleted: string[];
+  deletedAt: number;
+  purgeAt: number;
+}
+
 
 export interface CreateEventRequest {
   name: I18nText;
@@ -212,6 +245,8 @@ export const WS_CLOSE = {
   rateLimited: 4008,
   /** Sandbox event expired and purged: do not reconnect. */
   expired: 4010,
+  /** Event deleted by the admin or the organizer: do not reconnect. */
+  deleted: 4011,
 } as const;
 export const TOKEN_RE = /^[a-f0-9]{64}$/;
 

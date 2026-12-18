@@ -1,5 +1,7 @@
 import { Hono, type Context } from 'hono';
 import {
+  DELETE_GRACE_MS,
+  DeleteEventRequestSchema,
   EVENT_ID_RE,
   I18nTextSchema,
   REHEARSAL_DEFAULT_TTL_HOURS,
@@ -8,6 +10,8 @@ import {
   randomHex,
   type ApiError,
   type CreateEventResponse,
+  type DeleteEventResponse,
+  type DeletedBy,
   type I18nText,
   type Mode,
   type RegistryEntry,
@@ -32,15 +36,20 @@ const REHEARSAL_MAX_BODY = 64 * 1024;
 const CREATE_EVENT_MAX_BODY = 16 * 1024;
 /** Seconds a client should wait after a 429 from a per-minute limiter. */
 const RATE_LIMIT_RETRY_S = 60;
-/** Expired sandbox events purged per scheduled run. */
+/** Expired sandbox and deleted events purged per scheduled run. */
 const PURGE_BATCH = 50;
+const DELETE_MAX_BODY = 4 * 1024;
 
 const CreateEventSchema = z.object({
   name: I18nTextSchema,
   mode: z.enum(['1v4', '1v1']),
 });
 
-/** Event ids known to exist in the registry → their expiry (positive cache, per isolate). */
+/**
+ * Event ids known to exist (and not deleted) in the registry → their expiry (positive cache, per
+ * isolate). Deleted events are never cached: another isolate may restore them. An isolate that
+ * still caches an event deleted elsewhere forwards to its room, which answers 410 `deleted` itself.
+ */
 const knownEvents = new Map<string, number | null>();
 
 // Mirrors migrations/*.sql so local dev (wrangler or the Vite plugin, each with its own local D1
@@ -62,6 +71,9 @@ export function ensureSchema(env: Env, force = false): Promise<unknown> {
     for (const [col, type] of [
       ['sandbox_of', 'TEXT'],
       ['expires_at', 'INTEGER'],
+      ['deleted_at', 'INTEGER'],
+      ['deleted_by', 'TEXT'],
+      ['deleted_with', 'TEXT'],
     ] as const) {
       if (have.has(col)) continue;
       try {
@@ -71,7 +83,11 @@ export function ensureSchema(env: Env, force = false): Promise<unknown> {
         if (!/duplicate column/i.test(String(e))) throw e;
       }
     }
-    await db.prepare('CREATE INDEX IF NOT EXISTS events_expires_at ON events (expires_at)').run();
+    await db.batch([
+      db.prepare('CREATE INDEX IF NOT EXISTS events_expires_at ON events (expires_at)'),
+      db.prepare('CREATE INDEX IF NOT EXISTS events_deleted_at ON events (deleted_at)'),
+      db.prepare('CREATE INDEX IF NOT EXISTS events_sandbox_of ON events (sandbox_of)'),
+    ]);
   })().catch((e) => {
     schemaReady = null;
     throw e;
@@ -85,10 +101,11 @@ async function eventGate(env: Env, id: string): Promise<{ status: 404 | 410; bod
   let expiresAt = knownEvents.get(id);
   if (expiresAt === undefined) {
     await ensureSchema(env);
-    const row = await env.REGISTRY.prepare('SELECT expires_at FROM events WHERE id = ?')
+    const row = await env.REGISTRY.prepare('SELECT expires_at, deleted_at FROM events WHERE id = ?')
       .bind(id)
-      .first<{ expires_at: number | null }>();
+      .first<{ expires_at: number | null; deleted_at: number | null }>();
     if (!row) return { status: 404, body: { error: 'unknown_event' } };
+    if (row.deleted_at !== null) return { status: 410, body: { error: 'deleted' } };
     expiresAt = row.expires_at ?? null;
     knownEvents.set(id, expiresAt);
   }
@@ -208,7 +225,7 @@ app.post('/api/admin/events', async (c) => {
 
 app.get('/api/admin/events', async (c) => {
   const { results } = await c.env.REGISTRY.prepare(
-    'SELECT id, name, mode, sandbox, created_at, sandbox_of, expires_at FROM events ORDER BY created_at DESC, id',
+    'SELECT id, name, mode, sandbox, created_at, sandbox_of, expires_at, deleted_at, deleted_by, deleted_with FROM events ORDER BY created_at DESC, id',
   ).all<{
     id: string;
     name: string;
@@ -217,6 +234,9 @@ app.get('/api/admin/events', async (c) => {
     created_at: number;
     sandbox_of: string | null;
     expires_at: number | null;
+    deleted_at: number | null;
+    deleted_by: DeletedBy | null;
+    deleted_with: string | null;
   }>();
   const events: RegistryEntry[] = results.map((r) => ({
     id: r.id,
@@ -226,8 +246,48 @@ app.get('/api/admin/events', async (c) => {
     createdAt: r.created_at,
     sandboxOf: r.sandbox_of ?? null,
     expiresAt: r.expires_at ?? null,
+    deletedAt: r.deleted_at ?? null,
+    deletedBy: r.deleted_by ?? null,
+    deletedWith: r.deleted_with ?? null,
+    purgeAt: r.deleted_at !== null ? r.deleted_at + DELETE_GRACE_MS : null,
   }));
   return c.json({ events });
+});
+
+/** 404 response unless `id` is a registered event; else its deleted_at. */
+async function registryRow(c: Context<{ Bindings: Env }>, id: string): Promise<{ deletedAt: number | null } | Response> {
+  if (!EVENT_ID_RE.test(id)) return c.json({ error: 'unknown_event' } satisfies ApiError, 404);
+  const row = await c.env.REGISTRY.prepare('SELECT deleted_at FROM events WHERE id = ?')
+    .bind(id)
+    .first<{ deleted_at: number | null }>();
+  if (!row) return c.json({ error: 'unknown_event' } satisfies ApiError, 404);
+  return { deletedAt: row.deleted_at ?? null };
+}
+
+app.delete('/api/admin/events/:eventId', async (c) => {
+  const id = c.req.param('eventId');
+  const row = await registryRow(c, id);
+  if (row instanceof Response) return row;
+  return c.json(await deleteEventTree(c.env, id, 'admin', clock.now()));
+});
+
+app.post('/api/admin/events/:eventId/restore', async (c) => {
+  const id = c.req.param('eventId');
+  const row = await registryRow(c, id);
+  if (row instanceof Response) return row;
+  if (row.deletedAt === null) return c.json({ error: 'not_deleted' } satisfies ApiError, 409);
+  return c.json({ restored: await restoreEventTree(c.env, id) });
+});
+
+app.post('/api/admin/events/:eventId/purge', async (c) => {
+  const id = c.req.param('eventId');
+  const row = await registryRow(c, id);
+  if (row instanceof Response) return row;
+  // Two steps on purpose: only a deleted event can be wiped.
+  if (row.deletedAt === null) return c.json({ error: 'not_deleted' } satisfies ApiError, 409);
+  const purged = await purgeDeleted(c.env, id);
+  if (!purged.includes(id)) return c.json({ error: 'internal_error' } satisfies ApiError, 500);
+  return c.json({ purged });
 });
 
 // Import an export file as a new event. The body is streamed to the new room (it may be larger
@@ -342,6 +402,21 @@ app.post('/api/e/:eventId/rehearsal', async (c) => {
   return c.json(res, 201);
 });
 
+// Organizer delete: the room checks the token and the typed name; the worker marks the registry
+// and the rooms (the event and its rehearsal copies).
+app.delete('/api/e/:eventId', async (c) => {
+  const eventId = c.req.param('eventId');
+  const gate = await eventGate(c.env, eventId);
+  if (gate) return c.json(gate.body, gate.status);
+  const parsed = await jsonBody(c, DELETE_MAX_BODY);
+  if ('res' in parsed) return parsed.res;
+  const p = DeleteEventRequestSchema.safeParse(parsed.value);
+  if (!p.success) return c.json({ error: 'invalid_request', message: p.error.issues[0]?.message }, 400);
+  const auth = unwrap(c, await roomFor(c.env, eventId).authorizeDelete(linkToken(c.req.raw), p.data.name));
+  if (auth.res) return auth.res;
+  return c.json(await deleteEventTree(c.env, eventId, 'organizer', clock.now()));
+});
+
 app.all('/api/e/:eventId/*', async (c) => {
   const eventId = c.req.param('eventId');
   const url = new URL(c.req.url);
@@ -363,17 +438,74 @@ app.all('*', async (c) => {
   return res;
 });
 
-// ---- Scheduled: purge expired sandbox events ----
+// ---- Delete / restore ----
 
-export async function purgeExpired(env: Env, now: number): Promise<string[]> {
-  await ensureSchema(env);
+/** The event and its rehearsal copies (and their copies), with their delete state. */
+async function eventTree(env: Env, rootId: string): Promise<{ id: string; deleted_at: number | null; deleted_with: string | null }[]> {
   const { results } = await env.REGISTRY.prepare(
-    'SELECT id FROM events WHERE sandbox = 1 AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at LIMIT ?',
+    `WITH RECURSIVE tree(id) AS (
+       SELECT ? UNION SELECT e.id FROM events e JOIN tree t ON e.sandbox_of = t.id
+     )
+     SELECT events.id, events.deleted_at, events.deleted_with FROM events JOIN tree ON events.id = tree.id`,
   )
-    .bind(now, PURGE_BATCH)
+    .bind(rootId)
+    .all<{ id: string; deleted_at: number | null; deleted_with: string | null }>();
+  return results;
+}
+
+/**
+ * Soft-delete an event and its rehearsal copies: registry first (so this isolate refuses them at
+ * once), then each room (closes sockets, refuses requests). Calling it again on a deleted event
+ * re-marks its rooms and keeps the first delete time, so a failed room mark can be retried.
+ */
+export async function deleteEventTree(env: Env, rootId: string, by: Exclude<DeletedBy, 'cascade'>, now: number): Promise<DeleteEventResponse> {
+  await ensureSchema(env);
+  const tree = await eventTree(env, rootId);
+  const root = tree.find((r) => r.id === rootId);
+  const at = root?.deleted_at ?? now;
+  const fresh = tree.filter((r) => r.deleted_at === null).map((r) => r.id);
+  const stmts = fresh.map((id) =>
+    id === rootId
+      ? env.REGISTRY.prepare('UPDATE events SET deleted_at = ?, deleted_by = ?, deleted_with = NULL WHERE id = ? AND deleted_at IS NULL').bind(at, by, id)
+      : env.REGISTRY.prepare("UPDATE events SET deleted_at = ?, deleted_by = 'cascade', deleted_with = ? WHERE id = ? AND deleted_at IS NULL").bind(at, rootId, id),
+  );
+  if (stmts.length) await env.REGISTRY.batch(stmts);
+  // Rooms deleted with this event now or earlier (a retry re-marks them).
+  const ids = tree.filter((r) => r.id === rootId || r.deleted_at === null || r.deleted_with === rootId).map((r) => r.id);
+  for (const id of ids) knownEvents.delete(id);
+  await Promise.all(ids.map((id) => roomFor(env, id).markDeleted(at)));
+  return { deleted: ids, deletedAt: at, purgeAt: at + DELETE_GRACE_MS };
+}
+
+/** Undo a delete: the event and the copies deleted together with it. Returns the restored ids. */
+export async function restoreEventTree(env: Env, rootId: string): Promise<string[]> {
+  const { results } = await env.REGISTRY.prepare('SELECT id FROM events WHERE (id = ? OR deleted_with = ?) AND deleted_at IS NOT NULL')
+    .bind(rootId, rootId)
     .all<{ id: string }>();
+  const ids = results.map((r) => r.id);
+  // Rooms first: if one fails, its row stays deleted and the admin can retry.
+  const restored: string[] = [];
+  for (const id of ids) {
+    if (!(await roomFor(env, id).restore())) continue;
+    await env.REGISTRY.prepare('UPDATE events SET deleted_at = NULL, deleted_by = NULL, deleted_with = NULL WHERE id = ?').bind(id).run();
+    restored.push(id);
+  }
+  return restored;
+}
+
+/** Wipe a deleted event and the copies deleted together with it. Returns the wiped ids. */
+async function purgeDeleted(env: Env, id: string): Promise<string[]> {
+  const { results } = await env.REGISTRY.prepare('SELECT id FROM events WHERE (id = ? OR deleted_with = ?) AND deleted_at IS NOT NULL')
+    .bind(id, id)
+    .all<{ id: string }>();
+  return purgeEvents(env, results.map((r) => r.id));
+}
+
+// ---- Purge (scheduled, or the admin's "wipe now") ----
+
+async function purgeEvents(env: Env, ids: readonly string[]): Promise<string[]> {
   const purged: string[] = [];
-  for (const { id } of results) {
+  for (const id of ids) {
     try {
       // Wipe the room first: if that fails the row stays and the next run retries.
       await roomFor(env, id).purge();
@@ -387,9 +519,22 @@ export async function purgeExpired(env: Env, now: number): Promise<string[]> {
   return purged;
 }
 
+/** Expired sandbox events, and deleted events past the grace period. */
+export async function purgeExpired(env: Env, now: number): Promise<string[]> {
+  await ensureSchema(env);
+  const { results } = await env.REGISTRY.prepare(
+    `SELECT id FROM events
+     WHERE (sandbox = 1 AND expires_at IS NOT NULL AND expires_at <= ?) OR (deleted_at IS NOT NULL AND deleted_at <= ?)
+     ORDER BY COALESCE(deleted_at, expires_at) LIMIT ?`,
+  )
+    .bind(now, now - DELETE_GRACE_MS, PURGE_BATCH)
+    .all<{ id: string }>();
+  return purgeEvents(env, results.map((r) => r.id));
+}
+
 const scheduled: ExportedHandlerScheduledHandler<Env> = async (controller, env) => {
   const purged = await purgeExpired(env, controller.scheduledTime);
-  if (purged.length) console.log(`purged ${purged.length} expired sandbox event(s)`);
+  if (purged.length) console.log(`purged ${purged.length} expired or deleted event(s)`);
 };
 
 export default { fetch: app.fetch, scheduled } satisfies ExportedHandler<Env>;
