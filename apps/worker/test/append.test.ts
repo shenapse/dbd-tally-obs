@@ -151,4 +151,22 @@ describe('append', () => {
     // Inputters cannot undo config entries.
     expect((await inp.append({ type: 'revoke', payload: { seq: 2 } })).body.error).toBe('forbidden');
   });
+
+  it('a locked half refuses input until unlocked; undo still works', async () => {
+    const { inp, op } = await setup();
+    await inp.post('/claims', { matchupId: M });
+    const lock = (locked: boolean): EventInput => ({ type: 'half.setLock', payload: { ref: ref(), locked } });
+    const first = await inp.append(inc());
+    expect((await inp.append(lock(true))).status).toBe(200);
+    const blocked = await inp.append(inc());
+    expect(blocked.status).toBe(422);
+    expect(blocked.body).toEqual({ error: 'half_locked', index: 0 });
+    // Other halves stay open.
+    expect((await inp.append({ type: 'metric.inc', payload: { ref: ref(1), metric: 'gens', delta: 1 } })).status).toBe(200);
+    // Undo is not blocked by the lock (the console asks first).
+    expect((await inp.append({ type: 'revoke', payload: { seq: first.body.entries[0].seq } })).status).toBe(200);
+    // Anyone who can edit the matchup may unlock, including staff who did not lock it.
+    expect((await op.append(lock(false))).status).toBe(200);
+    expect((await inp.append(inc())).status).toBe(200);
+  });
 });

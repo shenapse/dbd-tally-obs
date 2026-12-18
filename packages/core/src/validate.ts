@@ -1,8 +1,9 @@
 import { metricById } from './metrics';
 import { penaltiesOn } from './penalties';
-import { killerById, mapById, mapsForKiller } from './pools';
+import { firstKillerAfter, killerById, mapById, mapsForKiller } from './pools';
 import type { EventInput } from './schema';
 import type { Projector } from './reducer';
+import { isGameLocked, otherSide } from './selectors';
 import type { Slot, TournamentState } from './types';
 
 /**
@@ -60,14 +61,24 @@ export function validateAgainstState(proj: Projector, ev: EventInput): string | 
       if (!s.matchups[ev.payload.matchupId]) return 'unknown_matchup';
       if (ev.payload.teamId !== null && !s.teams[ev.payload.teamId]) return 'unknown_team';
       return null;
-    case 'half.setKiller':
-      return half(ev.payload.ref) ? null : 'unknown_half';
+    case 'half.setKiller': {
+      const { ref, killer } = ev.payload;
+      const h = half(ref);
+      if (!h) return 'unknown_half';
+      if (h.locked) return 'half_locked';
+      // Choosing a side also sets the other half's side, which may be locked.
+      const other = s.matchups[ref.matchupId]!.games[ref.game]!.halves[ref.half === 0 ? 1 : 0];
+      if (killer && other.locked && other.killer !== otherSide(killer)) return 'half_locked';
+      return null;
+    }
     case 'metric.inc':
     case 'metric.set':
     case 'timer.start':
     case 'timer.stop': {
       const h = half(ev.payload.ref);
       if (!h) return 'unknown_half';
+      // Stopping a timer stays possible, so a timer can never be stuck running in a locked half.
+      if (h.locked && ev.type !== 'timer.stop') return 'half_locked';
       const def = metricById(s.config, ev.payload.metric);
       if (!def) return 'unknown_metric';
       const cur = h.values[def.id] ?? 0;
@@ -82,13 +93,28 @@ export function validateAgainstState(proj: Projector, ev: EventInput): string | 
       else if (ev.type === 'timer.stop' && h.timers[def.id] === undefined) return 'timer_not_running';
       return null;
     }
-    case 'half.setPenalty':
-      if (!half(ev.payload.ref)) return 'unknown_half';
+    case 'half.setPenalty': {
+      const h = half(ev.payload.ref);
+      if (!h) return 'unknown_half';
+      if (h.locked) return 'half_locked';
       return penaltiesOn(s.config) ? null : 'penalties_off';
+    }
+    case 'half.setLock': {
+      const h = half(ev.payload.ref);
+      if (!h) return 'unknown_half';
+      if (ev.payload.locked) {
+        if (h.locked) return 'half_locked';
+        if (Object.keys(h.timers).length) return 'timer_running';
+      } else if (!h.locked) return 'half_not_locked';
+      return null;
+    }
     case 'game.setPick': {
       const { matchupId, game, killerId, mapId } = ev.payload;
       const g = s.matchups[matchupId]?.games[game];
       if (!g) return 'unknown_game';
+      if (isGameLocked(g)) return 'game_locked';
+      // Under the picker rule a new pick can move the killer sides, which a locked half keeps.
+      if (g.halves.some((h) => h.locked) && firstKillerAfter(s.config, g, ev.payload) !== g.halves[0].killer) return 'half_locked';
       if (killerId && !killerById(s.config, killerId)) return 'unknown_killer';
       if (mapId && !mapById(s.config, mapId)) return 'unknown_map';
       // The combination after this change must be one the organizer allows.
@@ -97,10 +123,13 @@ export function validateAgainstState(proj: Projector, ev: EventInput): string | 
       if (m && killerById(s.config, k)?.mapIds && !mapsForKiller(s.config, k).some((x) => x.id === m)) return 'map_not_allowed';
       return null;
     }
-    case 'game.setMap':
-      if (!s.matchups[ev.payload.matchupId]?.games[ev.payload.game]) return 'unknown_game';
+    case 'game.setMap': {
+      const g = s.matchups[ev.payload.matchupId]?.games[ev.payload.game];
+      if (!g) return 'unknown_game';
+      if (isGameLocked(g)) return 'game_locked';
       // With a map pool, maps are picked from it (clearing is always fine).
       return ev.payload.map.trim() && s.config.maps.length ? 'map_pool_only' : null;
+    }
     case 'game.declareWinner':
       return s.matchups[ev.payload.matchupId]?.games[ev.payload.game] ? null : 'unknown_game';
     case 'matchup.setLive': {

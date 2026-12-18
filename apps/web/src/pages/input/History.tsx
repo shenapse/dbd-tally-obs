@@ -2,6 +2,7 @@ import { eventMatchupId, reduce, type LogEntry, type Matchup } from '@dto/core';
 import { useI18n } from '../../i18n';
 import { activeRevokerOf, describeEntry } from '../../lib/describe';
 import { fmtTime } from '../../lib/format';
+import { lockedHalfTouched } from '../../lib/locks';
 import { useStream } from '../../lib/streamContext';
 import { useConfirmRetarget } from '../../lib/useConfirmRetarget';
 import { Empty } from '../../components/common';
@@ -24,6 +25,8 @@ export function History({ m, canUndo, actorLabel }: { m: Matchup; canUndo: boole
 
   const revoke = (seq: number, e: LogEntry) => {
     const ev = { type: 'revoke', payload: { seq } } as const;
+    const locked = lockedHalfTouched(e, s.state, lookup);
+    if (locked && !confirm(t('input.confirmUndoLocked', { game: locked.game + 1, half: locked.half + 1 }))) return;
     // Undoing or redoing a matchup winner can swap teams further down the bracket.
     if (e.type === 'matchup.declareWinner') {
       const after = reduce([...p.entries, { ...ev, seq: p.cursor + 1, ts: Date.now(), actor: e.actor }]);

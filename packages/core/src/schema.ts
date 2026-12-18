@@ -174,6 +174,11 @@ export const EventInputSchema = z.discriminatedUnion('type', [
       .refine((p) => p.killer !== undefined || p.survivor !== undefined, 'killer or survivor required'),
   }),
   z.object({
+    // Staff lock a finished half: its stats, killer side and penalties can't change until it is unlocked.
+    type: z.literal('half.setLock'),
+    payload: z.object({ ref: HalfRefSchema, locked: z.boolean() }),
+  }),
+  z.object({
     // Pick the killer and/or map of a game from the organizer's pools, and which side picked the killer.
     // Omitted = unchanged, null = clear.
     type: z.literal('game.setPick'),
