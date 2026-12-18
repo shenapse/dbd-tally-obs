@@ -420,6 +420,7 @@ html.overlay-mode .toasts { display: none; }
 .private-box.collapsible[open] { padding-bottom: 0.8rem; }
 .private-box.collapsible[open] > summary { margin-bottom: 0.6rem; }
 .private-box.collapsible > .stack { gap: 0.6rem; }
+.tag-beta { border-color: #0e7490; color: #cffafe; background: #0b2229; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 fieldset.plain-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 0.3rem; }
 
 /* ---------- caster layout ---------- */

@@ -651,10 +651,15 @@ export function DiscordGroupSend({ lang: initialLang, maxChars }: { lang: Lang; 
     <Collapsible
       id="texts.discordGroup"
       heading="h3"
-      title={t('discord.groupTitle')}
+      title={
+        <>
+          {t('discord.groupTitle')} <span className="tag tag-beta">{t('common.beta')}</span>
+        </>
+      }
       extra={progress && <span className="tag tag-warn">{t('discord.progress', { i: progress.i, n: progress.n })}</span>}
     >
       <p className="hint">{t('discord.groupHint')}</p>
+      <p className="hint">{t('discord.groupBeta')}</p>
       <fieldset className="plain-fieldset" disabled={locked}>
         <div className="row wrap">
           <StagePicker state={s.state} value={stageId} onChange={setStageId} />
