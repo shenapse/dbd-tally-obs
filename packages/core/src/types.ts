@@ -127,6 +127,8 @@ export interface Half {
   timers: Record<string, number>;
   /** Hook stage penalty per side that broke a rule, as a positive amount. Not included in `values`; absent = none. */
   penalties?: Partial<Record<Side, number>>;
+  /** Locked by staff: stats, killer side and penalties can't change until unlocked. Absent = unlocked. */
+  locked?: boolean;
 }
 
 export type GameWinner = AB | 'draw' | null;

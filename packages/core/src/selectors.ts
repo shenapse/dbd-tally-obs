@@ -237,6 +237,9 @@ export function isInProgress(m: Matchup): boolean {
 }
 
 /** Anything recorded from play in one game: metrics, timers, penalties or a declared winner. Planned picks and killer sides don't count. */
+/** Both halves of a game are locked, so its killer/map pick is locked too. */
+export const isGameLocked = (g: Game): boolean => g.halves.every((h) => h.locked);
+
 export function hasGameData(g: Game): boolean {
   return g.declaredWinner !== null || g.halves.some(hasHalfData);
 }

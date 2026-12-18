@@ -202,6 +202,13 @@ export function applyEvent(state: TournamentState, ev: EventInput, ts: number): 
       else delete h.penalties;
       return;
     }
+    case 'half.setLock': {
+      const h = getHalf(state, ev.payload.ref);
+      if (!h) return;
+      if (ev.payload.locked) h.locked = true;
+      else delete h.locked;
+      return;
+    }
     case 'game.setMap': {
       const g = state.matchups[ev.payload.matchupId]?.games[ev.payload.game];
       if (!g) return;
