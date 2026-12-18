@@ -533,6 +533,10 @@ export const en = {
   'admin.bulkSkipLive': 'Live events skipped: {n}. Delete them first to wipe them.',
   'admin.bulkTypeCount': 'Type the number of events to confirm: {n}',
   'admin.bulkPurgeConfirm': 'Wipe {n} events',
+  'admin.getOrganizerLink': 'Organizer link',
+  'admin.confirmOrganizerLink':
+    'Create a new organizer link for “{name}”?\n\nExisting links cannot be shown again, so this adds another organizer link; the existing ones keep working. The organizer sees it as “{label}” in the Links tab and can revoke it there.',
+  'admin.organizerLinkIssued': 'New organizer link for “{name}”. It is shown only once: copy it now.',
   'landing.apiDocs': 'API documentation',
 
   'live.onAir': 'On air',

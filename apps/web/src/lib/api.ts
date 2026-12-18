@@ -111,6 +111,9 @@ export const adminApi = {
   restoreEvent: (key: string, id: string) =>
     request<{ restored: string[] }>('POST', `/api/admin/events/${encodeURIComponent(id)}/restore`, key),
   purgeEvent: (key: string, id: string) => request<{ purged: string[] }>('POST', `/api/admin/events/${encodeURIComponent(id)}/purge`, key),
+  /** A new extra organizer link for the event (existing links cannot be shown again: tokens are stored hashed). */
+  organizerLink: (key: string, id: string) =>
+    request<CreateLinkResponse>('POST', `/api/admin/events/${encodeURIComponent(id)}/organizer-link`, key),
   bulk: (key: string, body: AdminBulkRequest) => request<AdminBulkResponse>('POST', '/api/admin/events/bulk', key, body),
   activity: (key: string, id: string, limit?: number) =>
     request<AdminActivityResponse>('GET', `/api/admin/events/${encodeURIComponent(id)}/activity${limit ? `?limit=${limit}` : ''}`, key),

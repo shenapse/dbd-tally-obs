@@ -533,6 +533,10 @@ export const ja: Record<MessageKey, string> = {
   'admin.bulkSkipLive': '選択中の{n}件は公開中のためスキップします。消去するには先に削除してください。',
   'admin.bulkTypeCount': '確認のためイベント数を入力してください：{n}',
   'admin.bulkPurgeConfirm': '{n}件を消去',
+  'admin.getOrganizerLink': '主催者リンク',
+  'admin.confirmOrganizerLink':
+    '「{name}」の主催者リンクを新しく作成しますか？\n\n既存のリンクは再表示できないため、主催者リンクを1つ追加します。既存のリンクはそのまま使えます。主催者は「リンク」タブでこのリンクを「{label}」として確認でき、失効させることもできます。',
+  'admin.organizerLinkIssued': '「{name}」の新しい主催者リンクです。表示はこの一度だけなので、今コピーしてください。',
   'landing.apiDocs': 'APIドキュメント',
 
   'live.onAir': '配信中',

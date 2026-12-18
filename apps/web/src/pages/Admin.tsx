@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState, type ChangeEvent, type FormEvent } from 
 import { Link } from 'react-router';
 import {
   ADMIN_ACTIVITY_DEFAULT,
+  ADMIN_ORGANIZER_LABEL,
   EXPORT_FORMAT,
   linkUrl,
   DELETE_GRACE_DAYS,
@@ -36,6 +37,8 @@ export function Admin() {
   /** Events whose recent changes are shown. */
   const [openActivity, setOpenActivity] = useState<Set<string>>(() => new Set());
   const [acting, setActing] = useState<string | null>(null);
+  /** Organizer links created in this visit, by event id (shown once, like on create). */
+  const [issued, setIssued] = useState<Map<string, string>>(() => new Map());
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -121,6 +124,27 @@ export function Admin() {
       void load();
     }
   };
+
+  const issueOrganizerLink = async (ev: RegistryEntry) => {
+    if (!confirm(t('admin.confirmOrganizerLink', { name: ev.name, label: ADMIN_ORGANIZER_LABEL }))) return;
+    setActing(ev.id);
+    try {
+      const r = await adminApi.organizerLink(key, ev.id);
+      const url = linkUrl(location.origin, ev.id, 'organizer', r.token);
+      setIssued((prev) => new Map(prev).set(ev.id, url));
+    } catch (e) {
+      toast.error(e);
+      void load();
+    } finally {
+      setActing(null);
+    }
+  };
+  const dismissIssued = (id: string) =>
+    setIssued((prev) => {
+      const next = new Map(prev);
+      next.delete(id);
+      return next;
+    });
 
   const saveKey = (k: string) => {
     setKey(k);
@@ -341,13 +365,33 @@ export function Admin() {
                                 </button>
                               </>
                             ) : (
-                              <button type="button" className="btn-sm btn-danger" disabled={acting === ev.id} onClick={() => act(ev, 'delete')}>
-                                {t('common.delete')}
-                              </button>
+                              <>
+                                <button type="button" className="btn-sm" disabled={acting === ev.id} onClick={() => issueOrganizerLink(ev)}>
+                                  {t('admin.getOrganizerLink')}
+                                </button>
+                                <button type="button" className="btn-sm btn-danger" disabled={acting === ev.id} onClick={() => act(ev, 'delete')}>
+                                  {t('common.delete')}
+                                </button>
+                              </>
                             )}
                           </div>
                         </td>
                       </tr>
+                      {issued.has(ev.id) && !ev.deletedAt && (
+                        <tr className="activity-row">
+                          <td colSpan={8}>
+                            <div className="notice success stack-tight">
+                              <div className="row between">
+                                <span>{t('admin.organizerLinkIssued', { name: ev.name })}</span>
+                                <button type="button" className="btn-sm btn-ghost" onClick={() => dismissIssued(ev.id)}>
+                                  {t('common.close')}
+                                </button>
+                              </div>
+                              <UrlBox label={t('admin.organizerLink')} url={issued.get(ev.id)!} />
+                            </div>
+                          </td>
+                        </tr>
+                      )}
                       {openActivity.has(ev.id) && (
                         <tr className="activity-row">
                           <td colSpan={8}>
