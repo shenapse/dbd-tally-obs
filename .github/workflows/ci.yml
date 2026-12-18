@@ -1,11 +1,12 @@
 name: CI / Deploy
 
 # Every push and pull request: install, typecheck, test.
-# Pushes to main (and manual runs on main): deploy to Cloudflare after the tests pass.
+# Pushes to release (and manual runs on release): deploy to Cloudflare after the tests pass.
+# main is the integration branch; open a PR from main into release to ship.
 
 on:
   push:
-    branches: [main]
+    branches: [main, release]
   pull_request:
   workflow_dispatch:
 
@@ -14,7 +15,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  # Superseded PR runs are cancelled; main runs always finish (deploys must not be cut off).
+  # Superseded PR runs are cancelled; push runs always finish (deploys must not be cut off).
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -33,7 +34,7 @@ jobs:
 
   deploy:
     needs: test
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/release' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
