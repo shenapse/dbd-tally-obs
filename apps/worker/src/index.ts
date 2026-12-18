@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import {
   ADMIN_ACTIVITY_DEFAULT,
   ADMIN_ACTIVITY_MAX,
+  AdminBulkRequestSchema,
   DELETE_GRACE_MS,
   DeleteEventRequestSchema,
   EVENT_ID_RE,
@@ -12,6 +13,8 @@ import {
   randomHex,
   type ApiError,
   type AdminActivityResponse,
+  type AdminBulkAction,
+  type AdminBulkResponse,
   type CreateEventResponse,
   type DeleteEventResponse,
   type DeletedBy,
@@ -42,6 +45,7 @@ const RATE_LIMIT_RETRY_S = 60;
 /** Expired sandbox and deleted events purged per scheduled run. */
 const PURGE_BATCH = 50;
 const DELETE_MAX_BODY = 4 * 1024;
+const BULK_MAX_BODY = 32 * 1024;
 
 const CreateEventSchema = z.object({
   name: I18nTextSchema,
@@ -293,6 +297,15 @@ app.post('/api/admin/events/:eventId/purge', async (c) => {
   return c.json({ purged });
 });
 
+// Bulk delete / restore / purge in one request (the admin limiter counts requests, not events).
+app.post('/api/admin/events/bulk', async (c) => {
+  const parsed = await jsonBody(c, BULK_MAX_BODY);
+  if ('res' in parsed) return parsed.res;
+  const p = AdminBulkRequestSchema.safeParse(parsed.value);
+  if (!p.success) return c.json({ error: 'invalid_request', message: p.error.issues[0]?.message }, 400);
+  return c.json(await bulkAction(c.env, p.data.action, [...new Set(p.data.ids)]));
+});
+
 app.get('/api/admin/events/:eventId/activity', async (c) => {
   const id = c.req.param('eventId');
   const row = await registryRow(c, id);
@@ -514,6 +527,64 @@ async function purgeDeleted(env: Env, id: string): Promise<string[]> {
     .bind(id, id)
     .all<{ id: string }>();
   return purgeEvents(env, results.map((r) => r.id));
+}
+
+/**
+ * Apply one admin action to many events, oldest first (a source before its copies, so the copies
+ * are deleted *with* it and come back when it is restored). Each event is re-read before its turn,
+ * because an earlier one may already have taken it along.
+ */
+export async function bulkAction(env: Env, action: AdminBulkAction, ids: readonly string[]): Promise<AdminBulkResponse> {
+  const out: AdminBulkResponse = { done: [], skipped: [], failed: [] };
+  const valid = ids.filter((id) => EVENT_ID_RE.test(id));
+  for (const id of ids) if (!EVENT_ID_RE.test(id)) out.skipped.push({ id, error: 'unknown_event' });
+  const order = new Map<string, number>();
+  if (valid.length) {
+    const { results } = await env.REGISTRY.prepare(
+      `SELECT id, created_at FROM events WHERE id IN (${valid.map(() => '?').join(',')})`,
+    )
+      .bind(...valid)
+      .all<{ id: string; created_at: number }>();
+    for (const r of results) order.set(r.id, r.created_at);
+  }
+  for (const id of valid) if (!order.has(id)) out.skipped.push({ id, error: 'unknown_event' });
+  const sorted = [...order.keys()].sort((a, b) => order.get(a)! - order.get(b)! || a.localeCompare(b));
+  const done = new Set<string>();
+  for (const id of sorted) {
+    // Already handled together with an earlier one (a copy of a source in the selection).
+    if (done.has(id)) continue;
+    try {
+      const row = await env.REGISTRY.prepare('SELECT deleted_at FROM events WHERE id = ?').bind(id).first<{ deleted_at: number | null }>();
+      if (!row) {
+        out.skipped.push({ id, error: 'unknown_event' });
+        continue;
+      }
+      const deleted = row.deleted_at !== null;
+      let changed: string[];
+      if (action === 'delete') {
+        if (deleted) {
+          out.skipped.push({ id, error: 'already_deleted' });
+          continue;
+        }
+        changed = (await deleteEventTree(env, id, 'admin', clock.now())).deleted;
+      } else if (!deleted) {
+        out.skipped.push({ id, error: 'not_deleted' });
+        continue;
+      } else if (action === 'restore') {
+        changed = await restoreEventTree(env, id);
+        if (!changed.includes(id)) throw new Error('restore failed');
+      } else {
+        changed = await purgeDeleted(env, id);
+        if (!changed.includes(id)) throw new Error('purge failed');
+      }
+      for (const x of changed) done.add(x);
+    } catch (e) {
+      console.error('bulk', action, id, e);
+      out.failed.push({ id, error: 'internal_error' });
+    }
+  }
+  out.done = [...done];
+  return out;
 }
 
 // ---- Purge (scheduled, or the admin's "wipe now") ----

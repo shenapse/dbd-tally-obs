@@ -197,3 +197,46 @@ describe('admin activity', () => {
     expect((await admin.activity(ev.eventId, 1)).status).toBe(200);
   });
 });
+
+describe('admin bulk actions', () => {
+  const bulk = (action: string, ids: string[]) =>
+    req<{ done: string[]; skipped: { id: string; error: string }[]; failed: { id: string; error: string }[] }>(
+      '/api/admin/events/bulk',
+      { method: 'POST', token: ADMIN_KEY, json: { action, ids } },
+    );
+
+  it('deletes, restores and wipes many events, a source before its copies', async () => {
+    const a = await createEvent();
+    const copy = await rehearse(a.eventId, a.organizer.token);
+    const b = await createEvent();
+
+    // Copy listed first: it is still deleted *with* its source, so a restore brings it back.
+    const d = await bulk('delete', [copy.eventId, b.eventId, a.eventId, 'nope']);
+    expect(d.status).toBe(200);
+    expect(d.body.done.sort()).toEqual([a.eventId, b.eventId, copy.eventId].sort());
+    expect(d.body.skipped).toEqual([{ id: 'nope', error: 'unknown_event' }]);
+    expect(d.body.failed).toEqual([]);
+    expect(await entry(copy.eventId)).toMatchObject({ deletedBy: 'cascade', deletedWith: a.eventId });
+    expect((await client(b.eventId, b.organizer.token).get('/me')).status).toBe(410);
+
+    expect((await bulk('delete', [b.eventId])).body.skipped).toEqual([{ id: b.eventId, error: 'already_deleted' }]);
+
+    const r = await bulk('restore', [a.eventId]);
+    expect(r.body.done.sort()).toEqual([a.eventId, copy.eventId].sort());
+    expect((await client(copy.eventId, copy.organizer.token).get('/me')).status).toBe(200);
+
+    // Purge only touches deleted events; live ones are skipped.
+    const p = await bulk('purge', [a.eventId, b.eventId]);
+    expect(p.body.done).toEqual([b.eventId]);
+    expect(p.body.skipped).toEqual([{ id: a.eventId, error: 'not_deleted' }]);
+    expect(await entry(b.eventId)).toBeUndefined();
+    expect(await entry(a.eventId)).toMatchObject({ deletedAt: null });
+  });
+
+  it('validates the request', async () => {
+    expect((await bulk('explode', ['x'])).status).toBe(400);
+    expect((await bulk('delete', [])).status).toBe(400);
+    expect((await bulk('delete', Array.from({ length: 51 }, (_, i) => String(i)))).status).toBe(400);
+    expect((await req('/api/admin/events/bulk', { method: 'POST', token: 'wrong', json: { action: 'delete', ids: ['x'] } })).status).toBe(401);
+  });
+});

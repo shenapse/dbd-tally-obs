@@ -11,6 +11,8 @@
 //   POST /api/admin/events/:id/restore   Bearer ADMIN_KEY  → { restored: string[] }  undo a delete in the grace period
 //   POST /api/admin/events/:id/purge     Bearer ADMIN_KEY  → { purged: string[] }    wipe a deleted event now
 //   GET  /api/admin/events/:id/activity  Bearer ADMIN_KEY  → AdminActivityResponse   (?limit=1..50, default 10)
+//   POST /api/admin/events/bulk          Bearer ADMIN_KEY  AdminBulkRequest → AdminBulkResponse
+//        delete / restore / purge for up to ADMIN_BULK_MAX events; purge skips events that are not deleted.
 // Event (Bearer link token):
 //   GET    /api/e/:id/me                 → MeResponse
 //   GET    /api/e/:id/log?after=N[&delay=ms]  → LogResponse   (delay param only for role 'api'; ≥ link minimum)
@@ -115,6 +117,33 @@ export interface AdminActivityResponse {
   actors: ActorInfo[];
   /** Head state, for names in descriptions. */
   state: TournamentState;
+}
+/** Admin bulk action. Events are handled oldest first, so a source is deleted before its copies. */
+export const ADMIN_BULK_MAX = 50;
+/**
+ * Events the admin page sends per bulk request. Each event costs several registry queries and
+ * room calls, and a Worker request has a subrequest limit, so big selections go in chunks.
+ */
+export const ADMIN_BULK_CHUNK = 10;
+export const ADMIN_BULK_ACTIONS = ['delete', 'restore', 'purge'] as const;
+export type AdminBulkAction = (typeof ADMIN_BULK_ACTIONS)[number];
+export interface AdminBulkRequest {
+  action: AdminBulkAction;
+  ids: string[];
+}
+export const AdminBulkRequestSchema = z.object({
+  action: z.enum(ADMIN_BULK_ACTIONS),
+  ids: z.array(z.string().max(64)).min(1).max(ADMIN_BULK_MAX),
+});
+export interface AdminBulkResponse {
+  /** Every event the action changed, including copies deleted, restored or wiped along with a selected one. */
+  done: string[];
+  /**
+   * Selected events left as they were: `not_deleted` (restore/purge of a live event),
+   * `already_deleted`, `unknown_event` (or already wiped with its source).
+   */
+  skipped: { id: string; error: string }[];
+  failed: { id: string; error: string }[];
 }
 export const ADMIN_ACTIVITY_DEFAULT = 10;
 export const ADMIN_ACTIVITY_MAX = 50;
