@@ -17,6 +17,7 @@ import {
 import { useI18n } from '../i18n';
 import { adminApi } from '../lib/api';
 import { describeEntry, type DescribeLog } from '../lib/describe';
+import { BulkBar, filterEvents, STATUS_FILTERS, type StatusFilter } from './AdminBulk';
 import { cleanI18n, emptyI18n, fmtDateTime } from '../lib/format';
 import { useToast } from '../lib/toast';
 import { Empty, Field, I18nTextField, LangToggle, UrlBox } from '../components/common';
@@ -35,6 +36,37 @@ export function Admin() {
   /** Events whose recent changes are shown. */
   const [openActivity, setOpenActivity] = useState<Set<string>>(() => new Set());
   const [acting, setActing] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+
+  const visible = events ? filterEvents(events, query, statusFilter) : [];
+  const selectedVisible = visible.filter((e) => selected.has(e.id));
+  /** Narrowing the filter drops rows that are no longer shown from the selection. */
+  const refilter = (q: string, st: StatusFilter) => {
+    setQuery(q);
+    setStatusFilter(st);
+    if (!events) return;
+    const shown = new Set(filterEvents(events, q, st).map((e) => e.id));
+    setSelected((prev) => new Set([...prev].filter((id) => shown.has(id))));
+  };
+  const toggleSelected = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const allVisibleSelected = visible.length > 0 && selectedVisible.length === visible.length;
+  const toggleAllVisible = () =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const e of visible) {
+        if (allVisibleSelected) next.delete(e.id);
+        else next.add(e.id);
+      }
+      return next;
+    });
 
   const toggleActivity = (id: string) =>
     setOpenActivity((prev) => {
@@ -179,12 +211,57 @@ export function Admin() {
         {events && (
           <section className="card">
             <h2>{t('admin.events')}</h2>
+            {events.length > 0 && (
+              <div className="row wrap admin-filters">
+                <input
+                  type="search"
+                  className="grow"
+                  placeholder={t('admin.filterPlaceholder')}
+                  aria-label={t('admin.filterPlaceholder')}
+                  value={query}
+                  onChange={(e) => refilter(e.target.value, statusFilter)}
+                />
+                <select aria-label={t('admin.status')} value={statusFilter} onChange={(e) => refilter(query, e.target.value as StatusFilter)}>
+                  {STATUS_FILTERS.map((f) => (
+                    <option key={f} value={f}>
+                      {t(`admin.filter.${f}`)}
+                    </option>
+                  ))}
+                </select>
+                <span className="muted small">{t('admin.filterCount', { n: visible.length, total: events.length })}</span>
+              </div>
+            )}
+            {selectedVisible.length > 0 && (
+              <BulkBar
+                adminKey={key}
+                events={events}
+                selected={selectedVisible}
+                onClear={() => setSelected(new Set())}
+                onDone={(gone) => {
+                  setSelected((prev) => new Set([...prev].filter((id) => !gone.includes(id))));
+                  void load();
+                }}
+              />
+            )}
             {events.length === 0 ? (
               <Empty>{t('admin.noEvents')}</Empty>
+            ) : visible.length === 0 ? (
+              <Empty>{t('admin.noMatch')}</Empty>
             ) : (
               <table className="table">
                 <thead>
                   <tr>
+                    <th className="col-check">
+                      <input
+                        type="checkbox"
+                        aria-label={t('admin.selectAll')}
+                        checked={allVisibleSelected}
+                        ref={(el) => {
+                          if (el) el.indeterminate = selectedVisible.length > 0 && !allVisibleSelected;
+                        }}
+                        onChange={toggleAllVisible}
+                      />
+                    </th>
                     <th>{t('common.name')}</th>
                     <th>{t('admin.mode')}</th>
                     <th>{t('common.id')}</th>
@@ -195,9 +272,17 @@ export function Admin() {
                   </tr>
                 </thead>
                 <tbody>
-                  {events.map((ev) => (
+                  {visible.map((ev) => (
                     <Fragment key={ev.id}>
-                      <tr className={ev.deletedAt ? 'row-deleted' : undefined}>
+                      <tr className={[ev.deletedAt ? 'row-deleted' : '', selected.has(ev.id) ? 'row-selected' : ''].join(' ').trim() || undefined}>
+                        <td className="col-check">
+                          <input
+                            type="checkbox"
+                            aria-label={t('admin.selectRow', { name: ev.name })}
+                            checked={selected.has(ev.id)}
+                            onChange={() => toggleSelected(ev.id)}
+                          />
+                        </td>
                         <td>
                           {ev.name} {ev.sandbox && <span className="tag tag-warn">{t('admin.rehearsal')}</span>}
                         </td>
@@ -265,7 +350,7 @@ export function Admin() {
                       </tr>
                       {openActivity.has(ev.id) && (
                         <tr className="activity-row">
-                          <td colSpan={7}>
+                          <td colSpan={8}>
                             <Activity adminKey={key} eventId={ev.id} />
                           </td>
                         </tr>

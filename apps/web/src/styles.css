@@ -326,6 +326,11 @@ td.winner { color: var(--win); font-weight: 700; }
 .activity-row > td { background: var(--panel-2); }
 .danger-zone { border-color: #7f1d1d; }
 .page.narrow.admin main { max-width: 1240px; }
+.admin-filters { margin-bottom: 0.6rem; }
+.bulk-bar { position: sticky; top: 3.4rem; z-index: 2; background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.6rem 0.8rem; margin-bottom: 0.6rem; }
+.bulk-names { margin: 0; white-space: pre-wrap; font: inherit; font-size: 0.85rem; max-height: 12rem; overflow-y: auto; }
+.table .col-check { width: 2rem; }
+.row-selected > td { background: rgba(56, 189, 248, 0.07); }
 
 /* ---------- caster ---------- */
 .caster { display: grid; grid-template-columns: minmax(340px, 480px) 1fr; gap: 1rem; padding: 1rem; align-items: start; }
