@@ -3,6 +3,8 @@ import { useI18n } from '../../i18n';
 import { formatMetric, sideColor, sideName } from '../../lib/format';
 import { halfKey, resetCollapsed } from '../../lib/halfCollapse';
 import { useNow, useStream } from '../../lib/streamContext';
+import { useToast } from '../../lib/toast';
+import { useHookCheck } from '../../lib/useHookCheck';
 
 /**
  * Both teams' stats for one game side by side, with the winner buttons under them. Differences are
@@ -17,11 +19,24 @@ export function GameCompare({ m, game, canEdit }: { m: Matchup; game: number; ca
   // Before a killer side is set there are no pads to enter values on; the half panels ask for it.
   const missing = g.halves.every((h) => h.killer) && rows.some((r) => r.a.value === null || r.b.value === null);
   const name = (side: AB) => sideName(s.state, m, side, lang, side.toUpperCase());
-  const declare = (winner: GameWinner) => s.append([{ type: 'game.declareWinner', payload: { matchupId: m.id, game, winner } }]);
+  const toast = useToast();
+  const { lines, confirmMismatch } = useHookCheck();
+  const declare = (winner: GameWinner) => {
+    // Hook stats that can't happen together are confirmed by staff, never silently accepted (the server checks too).
+    const { ok, confirmed } = winner === null ? { ok: true, confirmed: false } : confirmMismatch(g, game, 'declare');
+    if (!ok) return;
+    return s.append([{ type: 'game.declareWinner', payload: { matchupId: m.id, game, winner, ...(confirmed ? { confirmInconsistent: true } : {}) } }]);
+  };
+  const checkStats = () => {
+    const list = lines(g);
+    if (list.length) toast.push('error', t('input.checkStatsBad', { game: game + 1, list: list.join(' / ') }));
+    else toast.push('success', t('input.checkStatsOk', { game: game + 1 }));
+  };
   const open = ([0, 1] as const).filter((h) => !g.halves[h].locked);
   const timerRunning = open.some((h) => Object.keys(g.halves[h].timers).length > 0);
   /** Offered once the set has a winner; staff decide, nothing locks by itself. */
   const lockBoth = async () => {
+    if (!confirmMismatch(g, game, 'lock', open).ok) return;
     const ok = await s.append(open.map((half) => ({ type: 'half.setLock', payload: { ref: { matchupId: m.id, game, half }, locked: true } }) as const));
     if (ok) for (const half of open) resetCollapsed(halfKey(s.eventId, { matchupId: m.id, game, half }));
   };
@@ -86,6 +101,13 @@ export function GameCompare({ m, game, canEdit }: { m: Matchup; game: number; ca
         </tbody>
       </table>
       {missing && <p className="hint compare-hint">{t('input.compareMissing')}</p>}
+      {s.state.config.mode === '1v4' && (
+        <div className="compare-check">
+          <button type="button" className="btn-sm btn-ghost" onClick={checkStats}>
+            {t('input.checkStats')}
+          </button>
+        </div>
+      )}
       <div className="compare-actions" role="group" aria-label={t('input.declareGame')}>
         {winButton('a')}
         {winButton('draw')}

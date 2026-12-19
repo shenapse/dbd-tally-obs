@@ -85,7 +85,10 @@ export function describeEntry(e: LogEntry, state: TournamentState, proj: Describ
       return T('desc.game.setPick', { game: game + 1, picks: parts.join(', ') });
     }
     case 'game.declareWinner':
-      return T('desc.game.declareWinner', { game: e.payload.game + 1, team: ab(state.matchups[e.payload.matchupId], e.payload.winner) });
+      return (
+        T('desc.game.declareWinner', { game: e.payload.game + 1, team: ab(state.matchups[e.payload.matchupId], e.payload.winner) }) +
+        (e.payload.confirmInconsistent ? T('desc.mismatchConfirmed') : '')
+      );
     case 'matchup.setLive':
       return e.payload.live
         ? T('desc.matchup.setLive', { game: e.payload.live.game + 1, half: e.payload.live.half + 1 })

@@ -4,6 +4,7 @@ import {
   creditedSide,
   formatMs,
   formatPenalty,
+  hookStatsIssue,
   hookPenalty,
   isTimerRunning,
   metricsFor,
@@ -25,6 +26,7 @@ import { halfKey, isCollapsed, resetCollapsed, setCollapsed, useCollapseChoices 
 import { useNow, useStream } from '../../lib/streamContext';
 import { useToast } from '../../lib/toast';
 import { useConfirmFirstKiller } from '../../lib/useConfirmFirstKiller';
+import { freshRange, useHookCheck } from '../../lib/useHookCheck';
 import { setLiveEvent, withLive } from './live';
 import { PenaltyEditor } from './PenaltyEditor';
 
@@ -54,8 +56,12 @@ export function HalfPanel({ m, game, half, canEdit, active, onFocus }: Props) {
   const otherLocked = !!g.halves[half === 0 ? 1 : 0].locked;
   const editable = canEdit && !locked;
   const timerRunning = Object.keys(h.timers).length > 0;
+  const { confirmMismatch } = useHookCheck();
+  /** Counting is never refused, so mid-count (stage pressed before the fresh hook) this shows for a moment. */
+  const hookIssue = hookStatsIssue(s.state.config, h);
   const toggleLock = async () => {
     if (locked && !confirm(t('input.confirmUnlock', { game: game + 1, n: half + 1 }))) return;
+    if (!locked && !confirmMismatch(g, game, 'lock', [half]).ok) return;
     // A locked half folds away and an unlocked one opens, unless staff choose otherwise afterwards.
     if (await s.append([{ type: 'half.setLock', payload: { ref, locked: !locked } }])) resetCollapsed(key);
   };
@@ -137,6 +143,13 @@ export function HalfPanel({ m, game, half, canEdit, active, onFocus }: Props) {
         </div>
       </div>
       {collapsed && <HalfSummary m={m} game={game} half={half} />}
+      <div role="status">
+        {hookIssue && (
+          <p className="notice warn hook-mismatch">
+            {t('input.hookMismatch', { stages: hookIssue.hookStages, fresh: hookIssue.freshHooks, range: freshRange(hookIssue) })}
+          </p>
+        )}
+      </div>
       <div id={`${uid}-body`} className="half-body" hidden={collapsed}>
         {locked && <p className="hint lock-hint">{t('input.lockedHint')}</p>}
         {!h.killer ? (

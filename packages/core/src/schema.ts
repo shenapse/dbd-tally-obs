@@ -56,6 +56,7 @@ export const ConfigPatchSchema = z.object({
   maps: z.array(MapDefSchema).max(POOL_MAX).optional(),
   pickerPlaysKillerFirst: z.boolean().optional(),
   hookPenalty: HookPenaltySchema.optional(),
+  hookStatsCheck: z.boolean().optional(),
   defaultBestOf: z.number().int().min(1).max(9).optional(),
   theme: ThemeSchema.optional(),
   sandbox: z.boolean().optional(),
@@ -203,6 +204,8 @@ export const EventInputSchema = z.discriminatedUnion('type', [
       matchupId: id,
       game: z.number().int().min(0).max(8),
       winner: z.enum(['a', 'b', 'draw']).nullable(),
+      // Staff saw that the set's hook stages and fresh hooks don't add up, and declare anyway.
+      confirmInconsistent: z.literal(true).optional(),
     }),
   }),
   z.object({ type: z.literal('matchup.declareWinner'), payload: z.object({ matchupId: id, winner: ab.nullable() }) }),

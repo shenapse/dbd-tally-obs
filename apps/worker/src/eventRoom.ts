@@ -574,7 +574,8 @@ export class EventRoom extends DurableObject<Env> {
           if (!proj.bySeq(e.payload.seq)) fail(422, 'unknown_entry', { index: i });
         } else {
           const err = validateAgainstState(proj, e);
-          if (err) fail(422, err, { index: i });
+          // Logs from before the hook stats check may declare a set winner over stats that don't add up.
+          if (err && err !== 'inconsistent_stats') fail(422, err, { index: i });
         }
         proj.append([e]);
       }

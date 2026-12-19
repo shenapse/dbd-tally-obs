@@ -226,6 +226,8 @@ td.winner { color: var(--win); font-weight: 700; }
 .compare-diff { color: var(--muted); font-weight: 600; }
 .penalty-note { font-size: 0.8rem; font-weight: 600; color: #fcd34d; }
 .compare-hint { margin: 0; text-align: center; }
+.compare-check { display: flex; justify-content: center; }
+.hook-mismatch { margin: 0.5rem 0 0; }
 .compare-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4rem 0.6rem; }
 .compare-actions button { overflow-wrap: anywhere; }
 .compare-clear { grid-column: 2; justify-self: center; }

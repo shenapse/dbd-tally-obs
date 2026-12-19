@@ -319,7 +319,8 @@ export function openApiDocument(): Json {
               description:
                 'Event config: `name` (I18nText), `mode` (`1v4`|`1v1`), `customMetrics`, `killers` ({id, name, mapIds?}[]; no `mapIds` = any map), ' +
                 '`maps` ({id, name}[]), `pickerPlaysKillerFirst` (rule: the team that picks the killer plays it in the 1st half), ' +
-                '`hookPenalty` ({enabled, unit}; optional rule-violation penalties, 1v4 only), `defaultBestOf`, `theme`, `sandbox` (rehearsal copy).',
+                '`hookPenalty` ({enabled, unit}; optional rule-violation penalties, 1v4 only), ' +
+                '`hookStatsCheck` (1v4: a set winner is declared only when ceil(hookStages / 3) <= freshHooks, or after staff confirm a mismatch), `defaultBestOf`, `theme`, `sandbox` (rehearsal copy).',
             },
             audienceFormats: {
               type: ['array', 'null'],
