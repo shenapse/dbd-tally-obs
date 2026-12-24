@@ -11,6 +11,7 @@ export * from './validate';
 export * from './delay';
 export * from './selectors';
 export * from './api';
+export * from './accounts';
 export * from './generators/roundRobin';
 export * from './generators/singleElim';
 export * from './ids';

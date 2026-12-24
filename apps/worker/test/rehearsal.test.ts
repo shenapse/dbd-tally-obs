@@ -2,7 +2,7 @@ import { createExecutionContext, createScheduledController, env, runInDurableObj
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RehearsalResponse } from '@dto/core';
 import worker, { clock } from '../src/index';
-import { ADMIN_KEY, M, client, createEvent, createLink, inc, openSocket, ref, req, room, setupMatchup } from './helpers';
+import { M, client, createEvent, createLink, inc, openSocket, ref, req, room, setupMatchup } from './helpers';
 
 const HOUR = 3_600_000;
 
@@ -61,7 +61,8 @@ describe('rehearsal', () => {
     const before = Date.now();
     const r = await rehearse(src.eventId, src.organizer.token);
     expect(r.status).toBe(201);
-    const { eventId, organizer, expiresAt, links } = r.body;
+    const { eventId, expiresAt, links } = r.body;
+    const organizer = r.body.organizer!;
     expect(eventId).toMatch(/^[a-f0-9]{32}$/);
     expect(eventId).not.toBe(src.eventId);
     expect(links).toEqual([]);
@@ -96,7 +97,7 @@ describe('rehearsal', () => {
     expect((await client(eventId, src.organizer.token).get('/me')).status).toBe(401);
     expect((await client(src.eventId, organizer.token).get('/me')).status).toBe(401);
 
-    const list = await req('/api/admin/events', { token: ADMIN_KEY });
+    const list = await req('/api/admin/events', { admin: true });
     expect(list.body.events).toContainEqual(
       expect.objectContaining({ id: eventId, sandbox: true, sandboxOf: src.eventId, expiresAt, name: '[Rehearsal] Test Cup' }),
     );
@@ -120,7 +121,7 @@ describe('rehearsal', () => {
     const { eventId, links, expiresAt } = r.body;
     expect(expiresAt).toBeLessThanOrEqual(Date.now() + 2 * HOUR);
 
-    const state = (await client(eventId, r.body.organizer.token).get('/snapshot')).body.state;
+    const state = (await client(eventId, r.body.organizer!.token).get('/snapshot')).body.state;
     expect(state.config.name).toEqual(name);
     expect(state.matchups[M].overrides).toEqual({ b: 'ta' });
 
@@ -146,12 +147,12 @@ describe('rehearsal', () => {
   it('allows a rehearsal of a rehearsal without doubling the prefix', async () => {
     const src = await createEvent();
     const r1 = await rehearse(src.eventId, src.organizer.token);
-    const r2 = await rehearse(r1.body.eventId, r1.body.organizer.token);
+    const r2 = await rehearse(r1.body.eventId, r1.body.organizer!.token);
     expect(r2.status).toBe(201);
-    const state = (await client(r2.body.eventId, r2.body.organizer.token).get('/snapshot')).body.state;
+    const state = (await client(r2.body.eventId, r2.body.organizer!.token).get('/snapshot')).body.state;
     expect(state.config.name.primary).toBe('[Rehearsal] Test Cup');
     expect(state.config.sandbox).toBe(true);
-    const list = await req('/api/admin/events', { token: ADMIN_KEY });
+    const list = await req('/api/admin/events', { admin: true });
     expect(list.body.events).toContainEqual(expect.objectContaining({ id: r2.body.eventId, sandboxOf: r1.body.eventId }));
   });
 
@@ -171,7 +172,7 @@ describe('expiry', () => {
   it('answers 410 once a sandbox event has expired', async () => {
     const src = await createEvent();
     const r = await rehearse(src.eventId, src.organizer.token, { ttlHours: 1 });
-    const reh = client(r.body.eventId, r.body.organizer.token);
+    const reh = client(r.body.eventId, r.body.organizer!.token);
     expect((await reh.get('/me')).status).toBe(200);
 
     clock.now = () => Date.now() + 2 * HOUR;
@@ -187,7 +188,8 @@ describe('expiry', () => {
     const src = await createEvent();
     const keep = await rehearse(src.eventId, src.organizer.token, { ttlHours: 5 });
     const r = await rehearse(src.eventId, src.organizer.token, { ttlHours: 1, copyLinks: false });
-    const { eventId, organizer } = r.body;
+    const { eventId } = r.body;
+    const organizer = r.body.organizer!;
 
     const sock = await openSocket(eventId);
     sock.send({ type: 'auth', token: organizer.token });
@@ -214,7 +216,7 @@ describe('expiry', () => {
 
     // The source and the unexpired copy are untouched.
     expect((await client(src.eventId, src.organizer.token).get('/me')).status).toBe(200);
-    expect((await client(keep.body.eventId, keep.body.organizer.token).get('/me')).status).toBe(200);
+    expect((await client(keep.body.eventId, keep.body.organizer!.token).get('/me')).status).toBe(200);
     const kept = await env.REGISTRY.prepare('SELECT id FROM events WHERE id = ?').bind(keep.body.eventId).first();
     expect(kept).not.toBeNull();
   });

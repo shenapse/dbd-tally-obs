@@ -1,21 +1,24 @@
 // HTTP + WebSocket contract between the worker and its clients (web app and external API consumers).
 //
-// Auth: every /api/e/:eventId/* request carries `Authorization: Bearer <link token>`.
-// Browsers keep tokens in the URL fragment (#t=...) so they never reach server logs.
-// WebSocket clients authenticate with their first message ({type:'auth'}).
+// Auth: /api/e/:eventId/* accepts either
+//   - `Authorization: Bearer <link token>`: role links, overlays and API keys. Browsers keep tokens in
+//     the URL fragment (#t=...) so they never reach server logs.
+//   - the login session cookie (see accounts.ts), when there is no Authorization header.
+// WebSocket clients authenticate with their first message: {type:'auth', token}, or {type:'auth'}
+// on a socket opened with ?session=1 (login session).
 //
-// Admin:
-//   POST /api/admin/events               Bearer ADMIN_KEY  CreateEventRequest → CreateEventResponse
-//   GET  /api/admin/events               Bearer ADMIN_KEY  → { events: RegistryEntry[] }   (deleted ones included)
-//   DELETE /api/admin/events/:id         Bearer ADMIN_KEY  → DeleteEventResponse   soft delete (grace period)
-//   POST /api/admin/events/:id/restore   Bearer ADMIN_KEY  → { restored: string[] }  undo a delete in the grace period
-//   POST /api/admin/events/:id/purge     Bearer ADMIN_KEY  → { purged: string[] }    wipe a deleted event now
-//   GET  /api/admin/events/:id/activity  Bearer ADMIN_KEY  → AdminActivityResponse   (?limit=1..50, default 10)
-//   POST /api/admin/events/:id/organizer-link  Bearer ADMIN_KEY  → CreateLinkResponse  a new extra organizer link
-//        (tokens are stored hashed, so existing links cannot be shown again; this one is labelled ADMIN_ORGANIZER_LABEL)
-//   POST /api/admin/events/bulk          Bearer ADMIN_KEY  AdminBulkRequest → AdminBulkResponse
+// Admin (login session of an admin; see accounts.ts):
+//   GET  /api/admin/events               → { events: RegistryEntry[] }   (deleted ones included)
+//   DELETE /api/admin/events/:id         → DeleteEventResponse   soft delete (grace period)
+//   POST /api/admin/events/:id/restore   → { restored: string[] }  undo a delete in the grace period
+//   POST /api/admin/events/:id/purge     → { purged: string[] }    wipe a deleted event now
+//   GET  /api/admin/events/:id/activity  → AdminActivityResponse   (?limit=1..50, default 10)
+//   PUT  /api/admin/events/:id/org       ClaimEventRequest → { ok }  give an event without an organization to one
+//   POST /api/admin/events/bulk          AdminBulkRequest → AdminBulkResponse
 //        delete / restore / purge for up to ADMIN_BULK_MAX events; purge skips events that are not deleted.
-// Event (Bearer link token):
+//   GET  /api/admin/orgs                 → { orgs: AdminOrg[] }
+//   POST /api/admin/orgs                 OrgNameRequest → AdminCreateOrgResponse
+// Event:
 //   GET    /api/e/:id/me                 → MeResponse
 //   GET    /api/e/:id/log?after=N[&delay=ms]  → LogResponse   (delay param only for role 'api'; ≥ link minimum)
 //   GET    /api/e/:id/snapshot[?delay=ms]     → SnapshotResponse
@@ -30,12 +33,12 @@
 //   GET    /api/e/:id/caster             → CasterResponse                       (caster)
 //   PATCH  /api/e/:id/caster             CasterPatchRequest → CasterResponse    (caster) 409 confirm_required
 //   POST   /api/e/:id/caster/step        CasterStepRequest → CasterResponse     (caster) 409 confirm_required
+//   POST   /api/e/:id/caster/overlay-token  → { token }                       (logged-in caster) read-only OBS token
 //   GET    /api/e/:id/ws                 WebSocket upgrade
 //   GET    /api/e/:id/actors             → ActorsResponse                       (staff)  link id → label/role for history
 //   GET    /api/e/:id/export             → ExportFile                           (organizer)
 //   POST   /api/e/:id/rehearsal          RehearsalRequest → RehearsalResponse   (organizer)  sandbox copy of the structure
 //   DELETE /api/e/:id                    DeleteEventRequest → DeleteEventResponse (organizer)  soft delete (grace period)
-//   POST   /api/admin/import             Bearer ADMIN_KEY  ImportRequest → CreateEventResponse
 //   GET    /api/openapi.json             OpenAPI 3.1 description of the public API (no auth)
 //   GET    /api/e/:id/private            → PrivateInfo                          (staff)
 //   PUT    /api/e/:id/private/event      PrivateEventInfo → PrivateInfo         (organizer/operator)
@@ -89,6 +92,9 @@ export interface RegistryEntry {
   deletedWith?: string | null;
   /** ms epoch when a deleted event is wiped for good. */
   purgeAt?: number | null;
+  /** Owning organization; null for events from before accounts existed (still on organizer links). */
+  orgId?: string | null;
+  orgName?: string | null;
 }
 
 export type DeletedBy = 'admin' | 'organizer' | 'cascade';
@@ -149,8 +155,6 @@ export interface AdminBulkResponse {
 }
 export const ADMIN_ACTIVITY_DEFAULT = 10;
 export const ADMIN_ACTIVITY_MAX = 50;
-/** Label of organizer links the admin creates for an event (shown in the organizer's Links tab). */
-export const ADMIN_ORGANIZER_LABEL = 'Organizer (admin)';
 
 export interface CreateEventRequest {
   name: I18nText;
@@ -158,7 +162,6 @@ export interface CreateEventRequest {
 }
 export interface CreateEventResponse {
   eventId: string;
-  organizer: { linkId: string; token: string };
 }
 
 export interface MeResponse {
@@ -168,6 +171,8 @@ export interface MeResponse {
   label: string;
   /** Sandbox events: ms epoch when the event expires; null for normal events. */
   expiresAt?: number | null;
+  /** True for a logged-in user (absent for links). */
+  user?: boolean;
 }
 
 export interface LogResponse {
@@ -252,7 +257,7 @@ export interface CasterStepRequest {
 }
 
 // ---- WebSocket ----
-export type WsClientMessage = { type: 'auth'; token: string; after?: number } | { type: 'ping' };
+export type WsClientMessage = { type: 'auth'; /** Absent on a login-session socket. */ token?: string; after?: number } | { type: 'ping' };
 
 export type WsServerMessage =
   | { type: 'welcome'; me: MeResponse; serverNow: number }
@@ -273,8 +278,11 @@ export const ROLE_PATH: Record<Role, string> = {
   api: 'api',
 };
 
+/** A role's page in an event (opened with a login; links add their token as #t=...). */
+export const rolePagePath = (eventId: string, role: Role): string => `/e/${eventId}/${ROLE_PATH[role]}`;
+
 export function linkUrl(origin: string, eventId: string, role: Role, token: string): string {
-  return `${origin}/e/${eventId}/${ROLE_PATH[role]}#t=${token}`;
+  return `${origin}${rolePagePath(eventId, role)}#t=${token}`;
 }
 export function overlayUrl(origin: string, eventId: string, casterToken: string): string {
   return `${origin}/e/${eventId}/overlay#t=${casterToken}`;
@@ -295,6 +303,8 @@ export const WS_CLOSE = {
   expired: 4010,
   /** Event deleted by the admin or the organizer: do not reconnect. */
   deleted: 4011,
+  /** The logged-in user's role in this event changed: reconnect to continue with the new one. */
+  accessChanged: 4012,
 } as const;
 export const TOKEN_RE = /^[a-f0-9]{64}$/;
 
@@ -323,7 +333,8 @@ export interface RehearsalRequest {
 export interface RehearsalResponse {
   eventId: string;
   expiresAt: number;
-  organizer: { linkId: string; token: string };
+  /** Only for a copy of an event without an organization; otherwise its organizers just open it. */
+  organizer?: { linkId: string; token: string };
   /** Present when copyLinks: tokens are shown only once. */
   links: CreateLinkResponse[];
 }
@@ -374,8 +385,8 @@ export type ExportFile = z.infer<typeof ExportFileSchema>;
 /**
  * Importing creates a new event with a new id that replays the exported log unchanged
  * (seq/ts/actor kept, so history and timers stay exact). Exported links are recreated as
- * revoked records (labels kept for history); a fresh organizer link is returned, and the
- * organizer can reissue any imported link to activate it.
+ * revoked records (labels kept for history); organizers can reissue any imported link (except
+ * organizer links) to activate it.
  */
 export interface ImportRequest {
   file: ExportFile;

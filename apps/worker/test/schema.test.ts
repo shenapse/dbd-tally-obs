@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { ensureSchema } from '../src/index';
-import { ADMIN_KEY, req } from './helpers';
+import { req } from './helpers';
 
 describe('registry schema', () => {
   it('brings an M1 events table up to date, idempotently', async () => {
@@ -16,8 +16,8 @@ describe('registry schema', () => {
     await ensureSchema(env, true);
     await ensureSchema(env, true);
     const cols = (await db.prepare('PRAGMA table_info(events)').all<{ name: string }>()).results.map((c) => c.name);
-    expect(cols).toEqual(expect.arrayContaining(['sandbox_of', 'expires_at', 'deleted_at', 'deleted_by', 'deleted_with']));
-    const list = await req('/api/admin/events', { token: ADMIN_KEY });
+    expect(cols).toEqual(expect.arrayContaining(['sandbox_of', 'expires_at', 'deleted_at', 'deleted_by', 'deleted_with', 'org_id']));
+    const list = await req('/api/admin/events', { admin: true });
     expect(list.body.events).toContainEqual({
       id: 'old',
       name: 'Old Cup',
@@ -30,6 +30,8 @@ describe('registry schema', () => {
       deletedBy: null,
       deletedWith: null,
       purgeAt: null,
+      orgId: null,
+      orgName: null,
     });
   });
 });

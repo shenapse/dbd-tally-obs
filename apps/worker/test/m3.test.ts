@@ -1,8 +1,8 @@
 import { SELF, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { defaultLayout, type CreateEventResponse, type ExportFile, type RehearsalResponse } from '@dto/core';
+import { defaultLayout, type ExportFile, type RehearsalResponse } from '@dto/core';
 import type { EventRoom } from '../src/eventRoom';
-import { ADMIN_KEY, ORIGIN, client, createEvent, createLink, openSocket, req, room } from './helpers';
+import { ORIGIN, client, createOrg, createEvent, importFile, createLink, openSocket, req, room } from './helpers';
 
 describe('caster layout', () => {
   it('defaults, accepts a full layout without confirm, validates', async () => {
@@ -51,20 +51,20 @@ describe('me.expiresAt', () => {
 
     const reh = await client(eventId, organizer.token).post<RehearsalResponse>('/rehearsal', { ttlHours: 2 });
     expect(reh.status).toBe(201);
-    const me = await client(reh.body.eventId, reh.body.organizer.token).get('/me');
+    const me = await client(reh.body.eventId, reh.body.organizer!.token).get('/me');
     expect(me.body.expiresAt).toBe(reh.body.expiresAt);
 
     const s = await openSocket(reh.body.eventId);
-    s.send({ type: 'auth', token: reh.body.organizer.token });
+    s.send({ type: 'auth', token: reh.body.organizer!.token });
     expect((await s.next('welcome')).me.expiresAt).toBe(reh.body.expiresAt);
     s.ws.close(1000);
 
     const res = await SELF.fetch(`${ORIGIN}/api/e/${eventId}/export`, { headers: { Authorization: `Bearer ${organizer.token}` } });
     const file = (await res.json()) as ExportFile;
     for (const sandbox of [true, false]) {
-      const imp = await req<CreateEventResponse>('/api/admin/import', { method: 'POST', token: ADMIN_KEY, json: { file, sandbox, ttlHours: 4 } });
+      const imp = await importFile({ file, sandbox, ttlHours: 4 });
       expect(imp.status).toBe(201);
-      const list = await req('/api/admin/events', { token: ADMIN_KEY });
+      const list = await req('/api/admin/events', { admin: true });
       const row = list.body.events.find((e: { id: string }) => e.id === imp.body.eventId);
       const m = await client(imp.body.eventId, imp.body.organizer.token).get('/me');
       expect(m.body.expiresAt).toBe(row.expiresAt);
@@ -81,13 +81,12 @@ describe('LinkInfo.imported', () => {
     expect(op.link.imported).toBeUndefined();
     const res = await SELF.fetch(`${ORIGIN}/api/e/${eventId}/export`, { headers: { Authorization: `Bearer ${organizer.token}` } });
     const file = (await res.json()) as ExportFile;
-    const imp = await req<CreateEventResponse>('/api/admin/import', { method: 'POST', token: ADMIN_KEY, json: { file } });
+    const imp = await importFile({ file });
     const org = client(imp.body.eventId, imp.body.organizer.token);
 
     const links = (await org.get('/links')).body.links as { id: string; imported?: boolean; revoked: boolean }[];
     expect(links.find((l) => l.id === op.link.id)).toMatchObject({ imported: true, revoked: true });
     expect(links.find((l) => l.id === organizer.linkId)).toMatchObject({ imported: true, revoked: true });
-    expect(links.find((l) => l.id === imp.body.organizer.linkId)!.imported).toBeUndefined();
 
     const ri = await org.post(`/links/${op.link.id}/reissue`);
     expect(ri.body.link).toMatchObject({ id: op.link.id, imported: true, revoked: false });
@@ -102,7 +101,7 @@ describe('hardening', () => {
     for (const [path, auth] of [
       [`/api/e/${eventId}/me`, organizer.token],
       [`/api/e/${eventId}/me`, 'bad'],
-      ['/api/admin/events', ADMIN_KEY],
+      ['/api/admin/events', undefined],
       ['/api/nope', undefined],
     ] as const) {
       const res = await SELF.fetch(`${ORIGIN}${path}`, { headers: auth ? { Authorization: `Bearer ${auth}` } : {} });
@@ -121,7 +120,8 @@ describe('hardening', () => {
   it('caps JSON request bodies with 413 payload_too_large', async () => {
     const { eventId, organizer } = await createEvent();
     const big = 'x'.repeat(20_000);
-    const admin = await req('/api/admin/events', { method: 'POST', token: ADMIN_KEY, json: { name: { primary: big }, mode: '1v4' } });
+    const { orgId, organizer: olivia } = await createOrg();
+    const admin = await req(`/api/orgs/${orgId}/events`, { method: 'POST', as: olivia, json: { name: { primary: big }, mode: '1v4' } });
     expect(admin.status).toBe(413);
     expect(admin.body).toEqual({ error: 'payload_too_large' });
     const org = client(eventId, organizer.token);

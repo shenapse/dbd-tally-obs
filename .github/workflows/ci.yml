@@ -63,7 +63,7 @@ jobs:
           cache: npm
       - run: npm ci
       # Builds the SPA + Worker and deploys apps/web/dist/dbd_tally_obs/wrangler.json.
-      # Worker secrets (ADMIN_KEY) and D1 data are kept across deploys.
+      # Worker secrets (Discord app, admin ids) and D1 data are kept across deploys.
       - run: npm run deploy
       - name: Smoke check
         run: |

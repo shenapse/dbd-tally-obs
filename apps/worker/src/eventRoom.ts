@@ -1,7 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { z } from 'zod';
 import {
-  ADMIN_ORGANIZER_LABEL,
   DEFAULT_CASTER_DELAY_MS,
   EXPORT_FORMAT,
   EventBatchSchema,
@@ -61,10 +60,12 @@ import {
   type DiscordSendResponse,
   type DiscordStatus,
   type Role,
+  type UserEventRole,
   type SnapshotResponse,
   type TournamentState,
   type WsServerMessage,
 } from '@dto/core';
+import type { RoomUser } from './accounts';
 import { linkToken, sha256Hex } from './auth';
 import { FloodCounter, TokenBuckets } from './rateLimit';
 
@@ -81,7 +82,24 @@ interface Link {
   createdAt: number;
   /** Recreated by an import. Stays set after a reissue (the UI may still say "imported"). */
   imported: boolean;
+  /**
+   * Set for a logged-in user. Their history, claims and caster state hang on this row like on any
+   * link, but it has no URL: they come in through the worker (USER_HEADER). `tokenHash` is a
+   * placeholder, except for a caster who made an overlay token.
+   */
+  userId: string | null;
+  /** Users: time of the last role change pushed by the worker (`syncUser`). */
+  syncedAt: number;
 }
+
+/** Internal request header: the logged-in user (URI-encoded RoomUser JSON), set by the worker only. */
+export const USER_HEADER = 'X-Dto-User';
+
+/** Who makes a request: a link token, or a logged-in user the worker has checked. */
+export type Caller = { token: string | null } | { user: RoomUser };
+
+/** token_hash of a user row without an overlay token (never equals a SHA-256 hex string). */
+const noToken = (userId: string) => `user:${userId}`;
 
 interface Claim {
   linkId: string;
@@ -101,7 +119,7 @@ interface View {
 
 /** Per-socket state that survives hibernation (keep it small: ≤ 2 KiB). */
 type Attachment =
-  | { authed: false; deadline: number }
+  | { authed: false; deadline: number; /** Opened with a login: this user's row. */ userLinkId?: string }
   | {
       authed: true;
       linkId: string;
@@ -112,6 +130,8 @@ type Attachment =
       hz: number;
       /** api role: delay applied to this socket. */
       delayMs: number;
+      /** Opened with a login session (not with a token). */
+      session?: boolean;
     };
 type AuthedAttachment = Extract<Attachment, { authed: true }>;
 
@@ -122,6 +142,8 @@ export interface InitRequest {
   sandbox?: boolean;
   /** Sandbox events: ms epoch of expiry (as registered). */
   expiresAt?: number | null;
+  /** The logged-in creator. Without one, the room gets an organizer link (as before accounts existed). */
+  owner?: RoomUser;
 }
 
 /** Result of an RPC call from the worker: either a value or an HTTP error to relay. */
@@ -150,14 +172,16 @@ export interface SeedRequest {
   privateEvent?: PrivateEventInfo;
   /** Discord mentions per team to start with (only for teams in `events`). */
   privateTeams?: Record<string, PrivateTeamInfo>;
+  /** As in InitRequest. */
+  owner?: RoomUser;
 }
 export interface SeedResult {
-  organizer: { linkId: string; token: string };
+  /** Absent when the room has an `owner`. */
+  organizer?: { linkId: string; token: string };
   links: CreateLinkResponse[];
 }
 
 export interface ImportResult {
-  organizer: { linkId: string; token: string };
   name: I18nText;
   mode: Mode;
   sandbox: boolean;
@@ -333,6 +357,11 @@ export class EventRoom extends DurableObject<Env> {
     if (!cols.some((c) => c.name === 'imported')) {
       this.sql.exec('ALTER TABLE links ADD COLUMN imported INTEGER NOT NULL DEFAULT 0');
     }
+    // Rooms created before logins existed.
+    if (!cols.some((c) => c.name === 'user_id')) {
+      this.sql.exec('ALTER TABLE links ADD COLUMN user_id TEXT');
+      this.sql.exec('ALTER TABLE links ADD COLUMN synced_at INTEGER NOT NULL DEFAULT 0');
+    }
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'));
   }
 
@@ -378,6 +407,8 @@ export class EventRoom extends DurableObject<Env> {
         revoked: number;
         created_at: number;
         imported: number;
+        user_id: string | null;
+        synced_at: number;
       }>('SELECT * FROM links ORDER BY created_at, id');
       for (const r of rows) {
         this.linkCache.set(r.id, {
@@ -389,6 +420,8 @@ export class EventRoom extends DurableObject<Env> {
           revoked: !!r.revoked,
           createdAt: r.created_at,
           imported: !!r.imported,
+          userId: r.user_id,
+          syncedAt: r.synced_at,
         });
       }
     }
@@ -466,12 +499,12 @@ export class EventRoom extends DurableObject<Env> {
   // -------------------------------------------------------------------------
   // Admin RPC (called by the worker after registry checks)
 
-  async init(req: InitRequest): Promise<{ linkId: string; token: string }> {
+  async init(req: InitRequest): Promise<{ linkId: string; token: string | null }> {
     if (this.meta('eventId')) throw new Error('already_initialized');
-    const { link, token } = await this.makeLink('organizer', 'Organizer', 0);
+    const { link, token } = await this.makeOrganizer(req.owner);
     this.ctx.storage.transactionSync(() => {
       this.storeLink(link);
-      this.writeMeta(req.eventId, req.expiresAt ?? null);
+      this.writeMeta(req.eventId, req.expiresAt ?? null, !!req.owner);
     });
     const payload: { name: I18nText; mode: Mode; sandbox?: boolean } = { name: req.name, mode: req.mode };
     if (req.sandbox) payload.sandbox = true;
@@ -480,15 +513,13 @@ export class EventRoom extends DurableObject<Env> {
   }
 
   /** Source data for a rehearsal copy. Organizer only. */
-  async copySource(token: string | null): Promise<RpcResult<CopySource>> {
+  async copySource(caller: Caller): Promise<RpcResult<CopySource>> {
     return this.rpc(async () => {
       this.assertLive();
-      const link = await this.linkByToken(token);
-      if (!link) fail(401, 'unauthorized');
-      requireRole(link!, 'organizer');
+      requireRole(await this.linkOf(caller), 'organizer');
       return {
         state: this.projector().state,
-        links: [...this.links().values()].map(linkInfo),
+        links: this.roleLinks().map(linkInfo),
         privateEvent: this.privateInfo().event,
         privateTeams: this.privateInfo().teams,
       };
@@ -497,7 +528,7 @@ export class EventRoom extends DurableObject<Env> {
 
   /**
    * Initialise an empty room from a list of events (no size limit, validated like a normal batch
-   * by the new organizer link), plus extra links with fresh tokens.
+   * by the organizer), plus extra links with fresh tokens.
    */
   async initSeeded(req: SeedRequest): Promise<RpcResult<SeedResult>> {
     return this.rpc(async () => {
@@ -508,7 +539,7 @@ export class EventRoom extends DurableObject<Env> {
         if (!p.success) fail(422, 'invalid_event', { index: i, message: p.error!.issues[0]?.message });
         events.push(p.data!);
       }
-      const org = await this.makeLink('organizer', 'Organizer', 0);
+      const org = await this.makeOrganizer(req.owner);
       if (events.length) this.validateBatch(org.link, events);
       const extra = await Promise.all(req.links.map((l) => this.makeLink(l.role, l.label, l.delayMs)));
       this.ctx.storage.transactionSync(() => {
@@ -518,7 +549,7 @@ export class EventRoom extends DurableObject<Env> {
         }
         const pe = PrivateEventInfoSchema.safeParse(req.privateEvent ?? {});
         if (pe.success) this.putPrivate(PRIVATE_EVENT_KEY, pe.data);
-        this.writeMeta(req.eventId, req.expiresAt ?? null);
+        this.writeMeta(req.eventId, req.expiresAt ?? null, !!req.owner);
       });
       if (events.length) this.commit(events, org.link.id);
       // Team mentions, for teams the seed created (the webhook URL is never copied).
@@ -528,7 +559,7 @@ export class EventRoom extends DurableObject<Env> {
         if (teams[teamId] && p.success) this.putPrivate(PRIVATE_TEAM_PREFIX + teamId, p.data);
       }
       return {
-        organizer: { linkId: org.link.id, token: org.token },
+        ...(org.token ? { organizer: { linkId: org.link.id, token: org.token } } : {}),
         links: extra.map(({ link, token }) => ({ link: linkInfo(link), token })),
       };
     });
@@ -544,6 +575,7 @@ export class EventRoom extends DurableObject<Env> {
     maxBytes: number,
     /** Worker clock at the request, for the sandbox expiry. */
     nowMs: number,
+    owner: RoomUser,
   ): Promise<RpcResult<ImportResult>> {
     return this.rpc(async () => {
       if (this.purged || this.meta('eventId')) fail(409, 'already_initialized');
@@ -596,10 +628,12 @@ export class EventRoom extends DurableObject<Env> {
           createdAt: l.createdAt,
           tokenHash: `imported:${randomHex(16)}`,
           imported: true,
+          userId: null,
+          syncedAt: 0,
         });
       }
-      let org = await this.makeLink('organizer', 'Organizer', 0);
-      while (ids.has(org.link.id)) org = await this.makeLink('organizer', 'Organizer', 0);
+      let org = await this.makeOrganizer(owner);
+      while (ids.has(org.link.id)) org = await this.makeOrganizer(owner);
 
       // Private notes: keep matchup notes only for matchups that exist after replay.
       const priv = file.private;
@@ -617,7 +651,7 @@ export class EventRoom extends DurableObject<Env> {
       this.ctx.storage.transactionSync(() => {
         for (const l of [...imported, org.link]) this.storeLink(l);
         for (const [k, v] of privRows) this.putPrivate(k, v);
-        this.writeMeta(eventId, expiresAt);
+        this.writeMeta(eventId, expiresAt, true);
         for (const e of entries) {
           this.sql.exec(
             'INSERT INTO log (seq, ts, actor, type, payload) VALUES (?, ?, ?, ?, ?)',
@@ -635,7 +669,6 @@ export class EventRoom extends DurableObject<Env> {
         this.commit([{ type: 'config.set', payload: { sandbox } }], org.link.id);
       }
       return {
-        organizer: { linkId: org.link.id, token: org.token },
         name: file.event.name,
         mode: file.event.mode,
         sandbox,
@@ -645,15 +678,13 @@ export class EventRoom extends DurableObject<Env> {
   }
 
   /**
-   * Organizer delete, step 1: check the organizer token and the typed name. The worker then marks
+   * Organizer delete, step 1: check the organizer and the typed name. The worker then marks
    * the registry and calls `markDeleted` on this room and its rehearsal copies.
    */
-  async authorizeDelete(token: string | null, name: string): Promise<RpcResult<{ ok: true }>> {
+  async authorizeDelete(caller: Caller, name: string): Promise<RpcResult<{ ok: true }>> {
     return this.rpc(async () => {
       this.assertLive();
-      const link = await this.linkByToken(token);
-      if (!link) fail(401, 'unauthorized');
-      requireRole(link!, 'organizer');
+      requireRole(await this.linkOf(caller), 'organizer');
       const n = this.projector().state.config.name;
       const typed = name.trim();
       const names = [n.primary, n.en, n.ja].filter((x): x is string => !!x?.trim()).map((x) => x.trim());
@@ -689,13 +720,37 @@ export class EventRoom extends DurableObject<Env> {
     return true;
   }
 
-  /** Admin: a new extra organizer link (existing links are untouched; the organizer can revoke it). */
-  async adminOrganizerLink(): Promise<RpcResult<CreateLinkResponse>> {
+  /** Is the caller an organizer of this event? (Proof of ownership before moving it into an organization.) */
+  async checkOrganizer(caller: Caller): Promise<RpcResult<{ ok: true }>> {
     return this.rpc(async () => {
       this.assertLive();
-      const { link, token } = await this.newLink('organizer', ADMIN_ORGANIZER_LABEL, 0);
-      return { link: linkInfo(link), token };
+      requireRole(await this.linkOf(caller), 'organizer');
+      return { ok: true as const };
     });
+  }
+
+  /**
+   * The event now belongs to an organization, whose organizers log in: its organizer links stop
+   * working for good. All other links stay. Idempotent; works on deleted rooms (they may be restored).
+   */
+  async adoptOrg(): Promise<void> {
+    if (this.purged || !this.meta('eventId')) return;
+    this.sql.exec("INSERT INTO meta (key, value) VALUES ('org', '1') ON CONFLICT (key) DO NOTHING");
+    for (const l of this.roleLinks()) if (l.role === 'organizer') this.disableLink(l);
+  }
+
+  /**
+   * A user's role in this event changed (null: no access any more). Their sockets reconnect to pick
+   * it up, claims they may no longer hold are dropped, and an overlay token they made stops working.
+   */
+  async syncUser(userId: string, role: UserEventRole | null, at: number): Promise<void> {
+    if (this.purged || !this.meta('eventId')) return;
+    const link = this.userRow(userId);
+    // Never opened this event: nothing to update.
+    if (!link || at < link.syncedAt) return;
+    link.syncedAt = at;
+    this.sql.exec('UPDATE links SET synced_at = ? WHERE id = ?', at, link.id);
+    this.setUserAccess(link, role);
   }
 
   /** Admin: the latest log entries with what is needed to describe them. Works on deleted rooms too. */
@@ -763,7 +818,8 @@ export class EventRoom extends DurableObject<Env> {
   }
 
   /** Marks the room initialised. Call inside a transaction with the rest of the initial data. */
-  private writeMeta(eventId: string, expiresAt: number | null): void {
+  private writeMeta(eventId: string, expiresAt: number | null, inOrg: boolean): void {
+    if (inOrg) this.sql.exec("INSERT INTO meta (key, value) VALUES ('org', '1')");
     this.sql.exec('INSERT INTO meta (key, value) VALUES (?, ?)', 'eventId', eventId);
     this.sql.exec('INSERT INTO meta (key, value) VALUES (?, ?)', 'createdAt', String(this.now()));
     // Rooms initialised before this key existed report null.
@@ -849,7 +905,7 @@ export class EventRoom extends DurableObject<Env> {
       case 'GET links':
         if (parts.length === 1) {
           requireRole(link, 'organizer');
-          return json({ links: [...this.links().values()].map(linkInfo) });
+          return json({ links: this.roleLinks().map(linkInfo) });
         }
         break;
       case 'POST links':
@@ -869,6 +925,7 @@ export class EventRoom extends DurableObject<Env> {
       case 'POST caster':
         requireRole(link, 'caster');
         if (parts.length === 2 && parts[1] === 'step') return json(this.stepCaster(link, await readJson(req, BODY_LIMITS.small)));
+        if (parts.length === 2 && parts[1] === 'overlay-token') return json(await this.newOverlayToken(link));
         break;
       case 'GET private':
         if (parts.length === 1) {
@@ -921,14 +978,24 @@ export class EventRoom extends DurableObject<Env> {
     return null;
   }
 
+  private async linkOf(caller: Caller): Promise<Link> {
+    if ('user' in caller) return this.userLink(caller.user);
+    return (await this.linkByToken(caller.token)) ?? fail(401, 'unauthorized');
+  }
+
   private async authenticate(req: Request): Promise<Link> {
-    const link = await this.linkByToken(linkToken(req));
-    if (!link) fail(401, 'unauthorized');
-    return link!;
+    const user = userOf(req);
+    if (user) return this.userLink(user);
+    const link = await this.linkOf({ token: linkToken(req) });
+    // An overlay token sits in OBS for the whole event: it can show the stream, not steer it.
+    if (link.userId && req.method !== 'GET') fail(403, 'forbidden');
+    return link;
   }
 
   private me(link: Link, eventId: string): MeResponse {
-    return { eventId, linkId: link.id, role: link.role, label: link.label, expiresAt: this.expiresAt() };
+    const me: MeResponse = { eventId, linkId: link.id, role: link.role, label: link.label, expiresAt: this.expiresAt() };
+    if (link.userId) me.user = true;
+    return me;
   }
 
   /** 429 when a link appends faster than its token bucket allows. */
@@ -1348,6 +1415,89 @@ export class EventRoom extends DurableObject<Env> {
   // -------------------------------------------------------------------------
   // Links
 
+  /** Links with a URL (not the rows of logged-in users). */
+  private roleLinks(): Link[] {
+    return [...this.links().values()].filter((l) => !l.userId);
+  }
+
+  private userRow(userId: string): Link | undefined {
+    for (const l of this.links().values()) if (l.userId === userId) return l;
+    return undefined;
+  }
+
+  /** The row of a logged-in user, created on their first visit and kept in step with the worker's answer. */
+  private userLink(u: RoomUser): Link {
+    const link = this.userRow(u.userId);
+    if (!link) {
+      const made = this.makeUserRow(u);
+      this.storeLink(made);
+      return made;
+    }
+    // Resolved before the last role change reached this room: the client should simply try again.
+    if (u.at < link.syncedAt) fail(409, 'access_changed');
+    this.setUserAccess(link, u.role);
+    if (link.label !== u.name) {
+      link.label = u.name;
+      this.sql.exec('UPDATE links SET label = ? WHERE id = ?', u.name, link.id);
+    }
+    return link;
+  }
+
+  private makeUserRow(u: RoomUser): Link {
+    return {
+      id: randomHex(6),
+      role: u.role,
+      tokenHash: noToken(u.userId),
+      label: u.name,
+      delayMs: DEFAULT_CASTER_DELAY_MS,
+      revoked: false,
+      createdAt: this.now(),
+      imported: false,
+      userId: u.userId,
+      syncedAt: 0,
+    };
+  }
+
+  /** Apply a user's role (null: no access). No-op when nothing changes. */
+  private setUserAccess(link: Link, role: UserEventRole | null): void {
+    const revoked = role === null;
+    if (link.revoked === revoked && (revoked || link.role === role)) return;
+    link.revoked = revoked;
+    if (role) link.role = role;
+    link.tokenHash = noToken(link.userId!);
+    this.sql.exec('UPDATE links SET role = ?, revoked = ?, token_hash = ? WHERE id = ?', link.role, revoked ? 1 : 0, link.tokenHash, link.id);
+    if (revoked || !isStaff(link.role)) this.dropClaimsOf(link.id);
+    this.closeLinkSockets(link.id, 'revoked', 'token');
+    this.closeLinkSockets(link.id, 'access_changed', 'session');
+  }
+
+  /** The first organizer of a new room: its logged-in creator, or an organizer link (not stored yet). */
+  private async makeOrganizer(owner: RoomUser | undefined): Promise<{ link: Link; token: string | null }> {
+    if (owner) return { link: this.makeUserRow({ ...owner, role: 'organizer' }), token: null };
+    return this.makeLink('organizer', 'Organizer', 0);
+  }
+
+  /** Organizers of an organization's event log in; organizer links can't be made or revived there. */
+  private assertLinkRole(role: Role): void {
+    if (role === 'organizer' && this.meta('org') !== null) fail(403, 'organizer_login_only');
+  }
+
+  /**
+   * A token for the OBS overlay of a logged-in caster (OBS can't log in). It reads what this caster
+   * may see and nothing else. A new one replaces the last.
+   */
+  private async newOverlayToken(link: Link): Promise<{ token: string }> {
+    if (!link.userId) fail(409, 'link_has_token');
+    const token = randomHex(32);
+    const hash = await sha256Hex(token);
+    // The role may have changed while hashing.
+    if (link.revoked || link.role !== 'caster') fail(403, 'forbidden');
+    link.tokenHash = hash;
+    this.sql.exec('UPDATE links SET token_hash = ? WHERE id = ?', hash, link.id);
+    this.closeLinkSockets(link.id, 'reissued', 'token');
+    return { token };
+  }
+
   /** A new link with a fresh token (not stored yet). */
   private async makeLink(role: Role, label: string, delayMs: number): Promise<{ link: Link; token: string }> {
     const token = randomHex(32);
@@ -1360,13 +1510,15 @@ export class EventRoom extends DurableObject<Env> {
       revoked: false,
       createdAt: this.now(),
       imported: false,
+      userId: null,
+      syncedAt: 0,
     };
     return { link, token };
   }
 
   private storeLink(link: Link): void {
     this.sql.exec(
-      'INSERT INTO links (id, role, token_hash, label, delay_ms, revoked, created_at, imported) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO links (id, role, token_hash, label, delay_ms, revoked, created_at, imported, user_id, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       link.id,
       link.role,
       link.tokenHash,
@@ -1375,6 +1527,8 @@ export class EventRoom extends DurableObject<Env> {
       link.revoked ? 1 : 0,
       link.createdAt,
       link.imported ? 1 : 0,
+      link.userId,
+      link.syncedAt,
     );
     this.links().set(link.id, link);
   }
@@ -1389,6 +1543,7 @@ export class EventRoom extends DurableObject<Env> {
     const p = CreateLinkSchema.safeParse(body);
     if (!p.success) fail(400, 'invalid_request', { message: p.error!.issues[0]?.message });
     const { role, label, delayMs } = p.data!;
+    this.assertLinkRole(role);
     const delayed = role === 'caster' || role === 'api';
     const { link, token } = await this.newLink(role, label, delayed ? (delayMs ?? DEFAULT_CASTER_DELAY_MS) : 0);
     if (role === 'caster') this.saveCasterState(link.id, defaultCasterState(link.delayMs));
@@ -1397,21 +1552,26 @@ export class EventRoom extends DurableObject<Env> {
 
   private revokeLink(actor: Link, linkId: string): { link: LinkInfo } {
     const link = this.links().get(linkId);
-    if (!link) return fail(404, 'unknown_link');
+    // A user's access is changed through their role, not here.
+    if (!link || link.userId) return fail(404, 'unknown_link');
     if (link.id === actor.id) fail(409, 'cannot_revoke_self');
-    if (!link.revoked) {
-      link.revoked = true;
-      this.sql.exec('UPDATE links SET revoked = 1 WHERE id = ?', linkId);
-      this.dropClaimsOf(linkId);
-      this.closeLinkSockets(linkId, 'revoked');
-    }
+    this.disableLink(link);
     return { link: linkInfo(link) };
+  }
+
+  private disableLink(link: Link): void {
+    if (link.revoked) return;
+    link.revoked = true;
+    this.sql.exec('UPDATE links SET revoked = 1 WHERE id = ?', link.id);
+    this.dropClaimsOf(link.id);
+    this.closeLinkSockets(link.id, 'revoked');
   }
 
   /** New token for the same link id. The old token stops working; a revoked link is re-enabled. */
   private async reissueLink(linkId: string): Promise<CreateLinkResponse> {
     const link = this.links().get(linkId);
-    if (!link) return fail(404, 'unknown_link');
+    if (!link || link.userId) return fail(404, 'unknown_link');
+    this.assertLinkRole(link.role);
     const token = randomHex(32);
     link.tokenHash = await sha256Hex(token);
     link.revoked = false;
@@ -1435,12 +1595,13 @@ export class EventRoom extends DurableObject<Env> {
     }
   }
 
-  private closeLinkSockets(linkId: string, reason: string): void {
+  /** `only`: just the sockets opened with a token, or just those opened with a login. */
+  private closeLinkSockets(linkId: string, reason: string, only?: 'token' | 'session'): void {
     for (const { ws, att } of this.sockets()) {
-      if (att.authed && att.linkId === linkId) {
+      if (att.authed && att.linkId === linkId && (!only || (only === 'session') === !!att.session)) {
         send(ws, { type: 'error', error: reason });
         try {
-          ws.close(4001, reason);
+          ws.close(reason === 'access_changed' ? WS_CLOSE.accessChanged : WS_CLOSE.unauthorized, reason);
         } catch {
           // already closed
         }
@@ -1529,10 +1690,12 @@ export class EventRoom extends DurableObject<Env> {
 
   private acceptSocket(req: Request): Response {
     if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') fail(426, 'upgrade_required');
+    const user = userOf(req);
+    const userLinkId = user ? this.userLink(user).id : undefined;
     const pair = new WebSocketPair();
     const server = pair[1];
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ authed: false, deadline: this.now() + WS_AUTH_TIMEOUT_MS } satisfies Attachment);
+    server.serializeAttachment({ authed: false, deadline: this.now() + WS_AUTH_TIMEOUT_MS, ...(userLinkId ? { userLinkId } : {}) } satisfies Attachment);
     this.scheduleAlarm();
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
@@ -1572,7 +1735,9 @@ export class EventRoom extends DurableObject<Env> {
 
     const att = ws.deserializeAttachment() as Attachment | null;
     if (att?.authed) return send(ws, { type: 'error', error: 'already_authenticated' });
-    const link = await this.linkByToken(typeof msg.token === 'string' ? msg.token : null);
+    // A socket opened with a login is that user; what the client says about tokens doesn't matter.
+    const user = att?.userLinkId ? this.links().get(att.userLinkId) : undefined;
+    const link = user ? (user.revoked ? null : user) : await this.linkByToken(typeof msg.token === 'string' ? msg.token : null);
     const eventId = this.meta('eventId');
     if (!link || !eventId) {
       send(ws, { type: 'error', error: 'unauthorized' });
@@ -1591,6 +1756,7 @@ export class EventRoom extends DurableObject<Env> {
       sent: 0,
       hz: 0,
       delayMs: link.role === 'api' ? link.delayMs : 0,
+      ...(user ? { session: true } : {}),
     };
     send(ws, { type: 'welcome', me: this.me(link, eventId), serverNow: this.now() });
     const view = this.viewForAtt(authed);
@@ -1722,6 +1888,12 @@ function linkInfo(l: Link): LinkInfo {
   const info: LinkInfo = { id: l.id, role: l.role, label: l.label, delayMs: l.delayMs, revoked: l.revoked, createdAt: l.createdAt };
   if (l.imported) info.imported = true;
   return info;
+}
+
+/** The logged-in user the worker attached to a request, if any. */
+function userOf(req: Request): RoomUser | null {
+  const h = req.headers.get(USER_HEADER);
+  return h ? (JSON.parse(decodeURIComponent(h)) as RoomUser) : null;
 }
 
 /** A URL path segment, decoded (404 `not_found` if malformed). */

@@ -28,10 +28,12 @@
   // namespace_id must be unique per Cloudflare account: change these if they collide.
   // Local dev (wrangler / Vite plugin) simulates them in-process.
   "ratelimits": [
-    // Every /api/admin/* request, counted before the ADMIN_KEY check.
+    // Every /api/admin/* request, counted before the session check.
     { "name": "ADMIN_RATE_LIMITER", "namespace_id": "41001", "simple": { "limit": 20, "period": 60 } },
     // Failed bearer auth (401) on /api/e/*.
-    { "name": "AUTH_FAIL_RATE_LIMITER", "namespace_id": "41002", "simple": { "limit": 30, "period": 60 } }
+    { "name": "AUTH_FAIL_RATE_LIMITER", "namespace_id": "41002", "simple": { "limit": 30, "period": 60 } },
+    // Discord login callbacks (staff at a venue share one IP, so this is generous).
+    { "name": "LOGIN_RATE_LIMITER", "namespace_id": "41003", "simple": { "limit": 60, "period": 60 } }
   ],
   // Hourly: purge expired rehearsal (sandbox) events.
   "triggers": { "crons": ["17 * * * *"] },
@@ -44,5 +46,6 @@
       "migrations_dir": "migrations"
     }
   ]
-  // Secret: ADMIN_KEY (local: .dev.vars; production: `wrangler secret put ADMIN_KEY`).
+  // Secrets: DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, ADMIN_DISCORD_IDS (local: .dev.vars;
+  // production: `wrangler secret put <name>`). See README → Login setup.
 }

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { authFailBlocklist, rateLimiters } from '../src/index';
 import type { EventRoom } from '../src/eventRoom';
 import { Blocklist, FloodCounter, TokenBuckets, type Limiter } from '../src/rateLimit';
-import { ADMIN_KEY, ORIGIN, client, createEvent, createLink, inc, openSocket, room, setupMatchup } from './helpers';
+import { ORIGIN, adminLogin, authHeaders, client, createEvent, createLink, inc, openSocket, room, setupMatchup, type Auth } from './helpers';
 
 /** Fixed-window fake of the Workers RateLimit binding: `limit` calls per key, then denied. */
 function fakeLimiter(limit: number): Limiter & { calls: string[] } {
@@ -20,10 +20,9 @@ function fakeLimiter(limit: number): Limiter & { calls: string[] } {
   };
 }
 
-async function call(ip: string, path: string, token?: string, init: RequestInit = {}) {
-  const headers = new Headers(init.headers);
+async function call(ip: string, path: string, auth?: Auth, init: RequestInit = {}) {
+  const headers = new Headers({ ...(auth ? authHeaders(auth) : {}), ...(init.headers as Record<string, string>) });
   headers.set('CF-Connecting-IP', ip);
-  if (token) headers.set('Authorization', `Bearer ${token}`);
   const res = await SELF.fetch(`${ORIGIN}${path}`, { ...init, headers });
   const text = await res.text();
   return { status: res.status, retryAfter: res.headers.get('Retry-After'), body: text ? JSON.parse(text) : null };
@@ -74,17 +73,18 @@ describe('rate limit helpers', () => {
 });
 
 describe('admin rate limit', () => {
-  it('limits /api/admin/* per IP before checking the key', async () => {
+  it('limits /api/admin/* per IP before checking the login', async () => {
+    const admin = await adminLogin();
     rateLimiters.admin = fakeLimiter(2);
-    expect((await call('10.0.0.1', '/api/admin/events', ADMIN_KEY)).status).toBe(200);
+    expect((await call('10.0.0.1', '/api/admin/events', admin)).status).toBe(200);
     expect((await call('10.0.0.1', '/api/admin/events', 'wrong')).status).toBe(401);
-    for (const token of [ADMIN_KEY, 'wrong']) {
+    for (const token of [admin, 'wrong']) {
       const r = await call('10.0.0.1', '/api/admin/events', token);
       expect(r.status).toBe(429);
       expect(r.body).toEqual({ error: 'rate_limited' });
       expect(r.retryAfter).toBe('60');
     }
-    expect((await call('10.0.0.2', '/api/admin/events', ADMIN_KEY)).status).toBe(200);
+    expect((await call('10.0.0.2', '/api/admin/events', admin)).status).toBe(200);
     expect((rateLimiters.admin as ReturnType<typeof fakeLimiter>).calls).toEqual([
       '10.0.0.1',
       '10.0.0.1',

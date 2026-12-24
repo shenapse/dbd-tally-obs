@@ -2,15 +2,15 @@ import { createExecutionContext, createScheduledController, env, runInDurableObj
 import { describe, expect, it } from 'vitest';
 import { DELETE_GRACE_MS, type AdminActivityResponse, type RegistryEntry, type RehearsalResponse } from '@dto/core';
 import worker from '../src/index';
-import { ADMIN_KEY, client, createEvent, createLink, inc, openSocket, req, room, setupMatchup } from './helpers';
+import { client, createEvent, createLink, inc, openSocket, req, room, setupMatchup } from './helpers';
 
 const admin = {
-  list: () => req<{ events: RegistryEntry[] }>('/api/admin/events', { token: ADMIN_KEY }),
-  del: (id: string) => req(`/api/admin/events/${id}`, { method: 'DELETE', token: ADMIN_KEY }),
-  restore: (id: string) => req(`/api/admin/events/${id}/restore`, { method: 'POST', token: ADMIN_KEY }),
-  purge: (id: string) => req(`/api/admin/events/${id}/purge`, { method: 'POST', token: ADMIN_KEY }),
+  list: () => req<{ events: RegistryEntry[] }>('/api/admin/events', { admin: true }),
+  del: (id: string) => req(`/api/admin/events/${id}`, { method: 'DELETE', admin: true }),
+  restore: (id: string) => req(`/api/admin/events/${id}/restore`, { method: 'POST', admin: true }),
+  purge: (id: string) => req(`/api/admin/events/${id}/purge`, { method: 'POST', admin: true }),
   activity: (id: string, limit?: number) =>
-    req<AdminActivityResponse>(`/api/admin/events/${id}/activity${limit ? `?limit=${limit}` : ''}`, { token: ADMIN_KEY }),
+    req<AdminActivityResponse>(`/api/admin/events/${id}/activity${limit ? `?limit=${limit}` : ''}`, { admin: true }),
 };
 
 const orgDelete = (eventId: string, token: string, name: unknown) =>
@@ -60,7 +60,7 @@ describe('organizer delete', () => {
     sock.send({ type: 'auth', token: ev.organizer.token });
     await sock.next('welcome');
     const copySock = await openSocket(copy.eventId);
-    copySock.send({ type: 'auth', token: copy.organizer.token });
+    copySock.send({ type: 'auth', token: copy.organizer!.token });
     await copySock.next('welcome');
 
     const r = await orgDelete(ev.eventId, ev.organizer.token, 'Test Cup');
@@ -72,7 +72,7 @@ describe('organizer delete', () => {
     expect((await copySock.closed).code).toBe(4011);
     for (const [id, token] of [
       [ev.eventId, ev.organizer.token],
-      [copy.eventId, copy.organizer.token],
+      [copy.eventId, copy.organizer!.token],
     ] as const) {
       const me = await client(id, token).get('/me');
       expect(me.status).toBe(410);
@@ -122,8 +122,8 @@ describe('admin delete, restore and purge', () => {
     expect(r.status).toBe(200);
     expect(r.body.restored.sort()).toEqual([ev.eventId, copy.eventId].sort());
     expect((await client(ev.eventId, ev.organizer.token).get('/me')).status).toBe(200);
-    expect((await client(copy.eventId, copy.organizer.token).get('/me')).status).toBe(200);
-    expect((await client(lone.eventId, lone.organizer.token).get('/me')).status).toBe(410);
+    expect((await client(copy.eventId, copy.organizer!.token).get('/me')).status).toBe(200);
+    expect((await client(lone.eventId, lone.organizer!.token).get('/me')).status).toBe(410);
     expect(await entry(ev.eventId)).toMatchObject({ deletedAt: null, deletedBy: null });
 
     expect((await admin.restore(ev.eventId)).status).toBe(409);
@@ -202,7 +202,7 @@ describe('admin bulk actions', () => {
   const bulk = (action: string, ids: string[]) =>
     req<{ done: string[]; skipped: { id: string; error: string }[]; failed: { id: string; error: string }[] }>(
       '/api/admin/events/bulk',
-      { method: 'POST', token: ADMIN_KEY, json: { action, ids } },
+      { method: 'POST', admin: true, json: { action, ids } },
     );
 
   it('deletes, restores and wipes many events, a source before its copies', async () => {
@@ -223,7 +223,7 @@ describe('admin bulk actions', () => {
 
     const r = await bulk('restore', [a.eventId]);
     expect(r.body.done.sort()).toEqual([a.eventId, copy.eventId].sort());
-    expect((await client(copy.eventId, copy.organizer.token).get('/me')).status).toBe(200);
+    expect((await client(copy.eventId, copy.organizer!.token).get('/me')).status).toBe(200);
 
     // Purge only touches deleted events; live ones are skipped.
     const p = await bulk('purge', [a.eventId, b.eventId]);

@@ -11,6 +11,12 @@ export interface Limiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
+/**
+ * Per-IP limiters (Workers Rate Limiting API). Tests may substitute fakes here; otherwise the
+ * `ratelimits` bindings from wrangler.jsonc are used, and a missing binding means no limit.
+ */
+export const rateLimiters: { admin?: Limiter; authFail?: Limiter; login?: Limiter } = {};
+
 /** Client IP for per-IP limits. `CF-Connecting-IP` is set by Cloudflare (absent in local dev). */
 export function clientIp(req: Request): string {
   return req.headers.get('CF-Connecting-IP') ?? 'local';

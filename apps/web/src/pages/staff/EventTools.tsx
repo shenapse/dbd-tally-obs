@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import {
   DELETE_GRACE_DAYS,
   linkUrl,
+  rolePagePath,
   text,
   REHEARSAL_DEFAULT_TTL_HOURS,
   REHEARSAL_MAX_TTL_HOURS,
@@ -89,11 +90,22 @@ export function RehearsalPanel() {
               {t('common.close')}
             </button>
           </div>
-          <p className="notice warn">{t('rehearsal.once')}</p>
-          <UrlBox label={t('rehearsal.organizerLink')} url={linkUrl(location.origin, res.eventId, 'organizer', res.organizer.token)} />
+          {res.organizer ? (
+            <>
+              <p className="notice warn">{t('rehearsal.once')}</p>
+              <UrlBox label={t('rehearsal.organizerLink')} url={linkUrl(location.origin, res.eventId, 'organizer', res.organizer.token)} />
+            </>
+          ) : (
+            <div>
+              <a className="btn" href={rolePagePath(res.eventId, 'organizer')} target="_blank" rel="noreferrer">
+                {t('rehearsal.open')} ↗
+              </a>
+            </div>
+          )}
           {res.links.length > 0 && (
             <>
               <h3>{t('rehearsal.links')}</h3>
+              {!res.organizer && <p className="notice warn">{t('rehearsal.once')}</p>}
               {res.links.map(({ link, token }) => (
                 <div key={link.id} className="stack link-block">
                   <strong>

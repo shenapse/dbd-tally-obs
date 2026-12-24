@@ -14,9 +14,12 @@ CREATE TABLE IF NOT EXISTS events (
   -- cascade (deleted together with its source event, deleted_with).
   deleted_at INTEGER,
   deleted_by TEXT,
-  deleted_with TEXT
+  deleted_with TEXT,
+  -- Owning organization (0002_accounts.sql); NULL for events still run through organizer links.
+  org_id TEXT
 );
 CREATE INDEX IF NOT EXISTS events_created_at ON events (created_at);
 CREATE INDEX IF NOT EXISTS events_expires_at ON events (expires_at);
 CREATE INDEX IF NOT EXISTS events_deleted_at ON events (deleted_at);
 CREATE INDEX IF NOT EXISTS events_sandbox_of ON events (sandbox_of);
+CREATE INDEX IF NOT EXISTS events_org_id ON events (org_id);
