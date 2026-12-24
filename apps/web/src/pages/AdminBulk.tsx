@@ -34,13 +34,11 @@ const wait = (s: number) => new Promise((r) => setTimeout(r, s * 1000));
  * source is handled before its copies), and wait out the admin rate limit when it is hit.
  */
 export function BulkBar({
-  adminKey,
   events,
   selected,
   onDone,
   onClear,
 }: {
-  adminKey: string;
   /** All events (to find the copies that go along with a selected one). */
   events: readonly RegistryEntry[];
   /** Selected rows that are visible now. */
@@ -90,7 +88,7 @@ export function BulkBar({
         const chunk = sorted.slice(i, i + ADMIN_BULK_CHUNK).map((e) => e.id);
         for (;;) {
           try {
-            const r = await adminApi.bulk(adminKey, { action, ids: chunk });
+            const r = await adminApi.bulk({ action, ids: chunk });
             sum.done.push(...r.done);
             sum.skipped.push(...r.skipped);
             sum.failed.push(...r.failed);

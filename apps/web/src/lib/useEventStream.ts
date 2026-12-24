@@ -20,11 +20,12 @@ import {
 import { ApiError, eventApi, type EventApi } from './api';
 import { useToast } from './toast';
 
-export type ConnStatus = 'connecting' | 'open' | 'closed' | 'unauthorized' | 'expired' | 'deleted';
+export type ConnStatus = 'connecting' | 'open' | 'closed' | 'unauthorized' | 'noAccess' | 'expired' | 'deleted';
 
 export interface EventStream {
   eventId: string;
-  token: string;
+  /** The link token, or null when working through the login session. */
+  token: string | null;
   api: EventApi;
   status: ConnStatus;
   /** Bumped on every projection change; use as a memo dependency (state is mutated in place). */
@@ -77,17 +78,18 @@ function retryAfterMs(message: string | undefined): number {
   return Number.isFinite(n) && n > 0 && n < 3600 ? n * 1000 : RATE_LIMIT_DEFAULT_MS;
 }
 
-function wsUrl(eventId: string): string {
+function wsUrl(eventId: string, session: boolean): string {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${location.host}/api/e/${encodeURIComponent(eventId)}/ws`;
+  return `${proto}//${location.host}/api/e/${encodeURIComponent(eventId)}/ws${session ? '?session=1' : ''}`;
 }
 
 /**
  * Live event log over WebSocket. Keeps a core Projector in sync, reconnecting with
  * `after = cursor` so only missing entries are resent. The server decides what this
  * link may see (delayed readers get only entries up to their cursor).
+ * `token`: a link token, or null to use the login session.
  */
-export function useEventStream(eventId: string, token: string): EventStream {
+export function useEventStream(eventId: string, token: string | null): EventStream {
   const toast = useToast();
   // The toast API changes identity with the UI language; keep it out of the socket effect's deps.
   const toastRef = useRef(toast);
@@ -179,9 +181,9 @@ export function useEventStream(eventId: string, token: string): EventStream {
     const connect = () => {
       if (stopped) return;
       setStatus((s) => (s === 'unauthorized' ? s : retry === 0 ? 'connecting' : 'closed'));
-      const sock = new WebSocket(wsUrl(eventId));
+      const sock = new WebSocket(wsUrl(eventId, token === null));
       ws = sock;
-      sock.onopen = () => send({ type: 'auth', token, after: projRef.current.cursor });
+      sock.onopen = () => send({ type: 'auth', ...(token !== null ? { token } : {}), after: projRef.current.cursor });
       sock.onmessage = (ev) => {
         let msg: WsServerMessage;
         try {
@@ -195,6 +197,12 @@ export function useEventStream(eventId: string, token: string): EventStream {
             setStatus('open');
             setMe(msg.me);
             roleRef.current = msg.me.role;
+            if (!isStaff(msg.me.role)) {
+              // The role may have changed since the last connection.
+              setPrivateInfoState(null);
+              setDiscordState(null);
+              setClaims([]);
+            }
             syncClock(msg.serverNow);
             // Fallbacks in case the server does not push these right after auth.
             if (msg.me.role === 'caster') api.caster().then((c) => casterSeenAt.current === 0 && setCaster(c)).catch(() => {});
@@ -231,7 +239,9 @@ export function useEventStream(eventId: string, token: string): EventStream {
             break;
           }
           case 'error':
-            if (msg.error === RATE_LIMITED) slowDown(retryAfterMs(msg.message));
+            // The socket closes and reconnects with the new role (or finds there is none).
+            if (msg.error === 'access_changed') toastRef.current.error(new ApiError(403, msg.error));
+            else if (msg.error === RATE_LIMITED) slowDown(retryAfterMs(msg.message));
             else if (msg.error === EXPIRED || msg.error === DELETED) {
               stopped = true;
               setStatus(msg.error);
@@ -270,10 +280,10 @@ export function useEventStream(eventId: string, token: string): EventStream {
         // A failed upgrade (unknown or expired event) only shows up as 1006; probe over HTTP now and then.
         if (retry === 1 || retry % 3 === 2)
           api.me().catch((e: unknown) => {
-            if (e instanceof ApiError && (e.status === 401 || e.status === 404 || e.status === 410)) {
+            if (e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 404 || e.status === 410)) {
               stopped = true;
               clearTimeout(retryTimer);
-              setStatus(e.code === DELETED ? 'deleted' : e.status === 410 || e.code === EXPIRED ? 'expired' : 'unauthorized');
+              setStatus(e.code === DELETED ? 'deleted' : e.status === 410 || e.code === EXPIRED ? 'expired' : e.code === 'no_access' ? 'noAccess' : 'unauthorized');
             } else if (e instanceof ApiError && e.status === 429) {
               // Push the pending reconnect out to the server's Retry-After.
               slowDown((e.retryAfter ?? 5) * 1000);

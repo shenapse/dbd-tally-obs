@@ -1,13 +1,18 @@
 import type { ReactNode } from 'react';
-import { useParams } from 'react-router';
-import { EVENT_ID_RE, text, type Role } from '@dto/core';
+import { Link, useParams } from 'react-router';
+import { EVENT_ID_RE, rolePagePath, text, type Role } from '@dto/core';
 import { useI18n } from '../i18n';
 import { useHashSecret } from '../lib/hashAuth';
 import { StreamProvider } from '../lib/streamContext';
 import { useEventStream, type EventStream } from '../lib/useEventStream';
+import { AccountMenu, LoginCard } from './Account';
+import { ClaimEventBanner } from './ClaimEventBanner';
 import { ConnBadge, ExpiredNotice, LangToggle, RehearsalBanner } from './common';
 
-/** Resolves :eventId and the #t= secret, opens the event stream and renders the staff chrome. */
+/**
+ * Resolves :eventId and opens the event stream, with the link token in #t= if there is one, else
+ * with the login session. Renders the staff chrome.
+ */
 export function EventPage({
   title,
   allowed,
@@ -20,19 +25,19 @@ export function EventPage({
   const { eventId = '' } = useParams();
   const secret = useHashSecret();
   const { t } = useI18n();
-  if (!secret || !EVENT_ID_RE.test(eventId)) {
+  if (!EVENT_ID_RE.test(eventId)) {
     return (
       <div className="page narrow">
         <header className="topbar">
           <div className="brand">{t('app.name')}</div>
           <LangToggle />
         </header>
-        <p className="notice error">{t('auth.noToken')}</p>
+        <p className="notice error">{t('err.unknown_event')}</p>
       </div>
     );
   }
   return (
-    <Connected eventId={eventId} secret={secret} title={title} allowed={allowed}>
+    <Connected key={secret ?? ''} eventId={eventId} secret={secret} title={title} allowed={allowed}>
       {children}
     </Connected>
   );
@@ -46,7 +51,7 @@ function Connected({
   children,
 }: {
   eventId: string;
-  secret: string;
+  secret: string | null;
   title: string;
   allowed: Role[];
   children: (s: EventStream) => ReactNode;
@@ -69,21 +74,45 @@ function Connected({
           <div className="topbar-right">
             {title && role && title !== t(`role.${role}`) && <span className="page-title">{title}</span>}
             {role && <span className="role-badge">{t(`role.${role}`)}</span>}
-            {stream.me?.label && role && stream.me.label !== t(`role.${role}`) && <span className="muted">{stream.me.label}</span>}
+            {secret === null && <AccountMenu />}
+            {secret !== null && stream.me?.label && role && stream.me.label !== t(`role.${role}`) && <span className="muted">{stream.me.label}</span>}
             <ConnBadge status={stream.status} />
             <LangToggle />
           </div>
         </header>
         {stream.status === 'expired' || stream.status === 'deleted' ? (
           <ExpiredNotice kind={stream.status} />
+        ) : stream.status === 'unauthorized' && secret === null ? (
+          <main>
+            <LoginCard>
+              <p>{t('auth.loginOrLink')}</p>
+            </LoginCard>
+          </main>
         ) : stream.status === 'unauthorized' ? (
-          <p className="notice error">{t('conn.unauthorized')}</p>
+          <div className="notice error">
+            {t('conn.unauthorized')} <Link to={location.pathname}>{t('auth.useLogin')}</Link>
+          </div>
+        ) : stream.status === 'noAccess' ? (
+          <p className="notice error">
+            {t('auth.noAccess')} <Link to="/">{t('auth.home')}</Link>
+          </p>
         ) : !stream.me ? (
           <p className="muted padded">{t('common.loading')}</p>
         ) : wrongRole ? (
-          <p className="notice error">{t('auth.wrongRole', { role: t(`role.${role}`) })}</p>
+          <p className="notice error">
+            {secret === null ? (
+              <>
+                {t('auth.wrongRoleLogin', { role: t(`role.${role}`) })} <Link to={rolePagePath(eventId, role)}>{t('auth.yourPage')}</Link>
+              </>
+            ) : (
+              t('auth.wrongRole', { role: t(`role.${role}`) })
+            )}
+          </p>
         ) : (
-          children(stream)
+          <>
+            {secret !== null && role === 'organizer' && <ClaimEventBanner />}
+            {children(stream)}
+          </>
         )}
       </div>
     </StreamProvider>

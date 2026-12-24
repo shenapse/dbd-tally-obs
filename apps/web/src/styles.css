@@ -478,3 +478,11 @@ fieldset.plain-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; displa
 .discord-row-name { display: flex; flex-direction: column; line-height: 1.25; }
 .discord-review { margin: 0; padding-left: 1.3rem; display: flex; flex-direction: column; gap: 0.8rem; }
 .discord-review .tag { margin-left: 0.35rem; }
+
+/* ---------- accounts ---------- */
+.page.narrow.wide main { max-width: 1040px; }
+.brand-link { text-decoration: none; }
+.user { display: inline-flex; align-items: center; gap: 0.4rem; vertical-align: middle; }
+.avatar { width: 24px; height: 24px; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--border); flex: none; }
+.plain-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.table-wrap { overflow-x: auto; }

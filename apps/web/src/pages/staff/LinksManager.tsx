@@ -6,7 +6,10 @@ import { useStream } from '../../lib/streamContext';
 import { useToast } from '../../lib/toast';
 import { Empty, Field } from '../../components/common';
 import { LinkUrls } from '../../components/LinkUrls';
+import { EventStaff } from './EventStaff';
 
+/** Organizers log in, so new organizer links are not offered. */
+const LINK_ROLES = ROLES.filter((r) => r !== 'organizer');
 const hasDelay = (r: Role) => r === 'caster' || r === 'api';
 
 export function LinksManager() {
@@ -66,12 +69,14 @@ export function LinksManager() {
 
   return (
     <div className="stack">
+      {s.token === null && <EventStaff />}
       <section className="card">
         <h2>{t('links.create')}</h2>
+        <p className="hint">{t('links.createHint')}</p>
         <form className="row wrap" onSubmit={create}>
           <Field label={t('links.role')}>
             <select value={role} onChange={(e) => setRole(e.target.value as Role)}>
-              {ROLES.map((r) => (
+              {LINK_ROLES.map((r) => (
                 <option key={r} value={r}>
                   {t(`role.${r}`)}
                 </option>
@@ -135,9 +140,11 @@ export function LinksManager() {
                       {l.revoked ? (
                         <>
                           <span className="tag tag-danger">{t('links.revoked')}</span>
-                          <button className="btn-sm" onClick={() => reissue(l)} title={t('links.revokedHint')}>
-                            {t('links.reissueRevoked')}
-                          </button>
+                          {(l.role !== 'organizer' || s.token !== null) && (
+                            <button className="btn-sm" onClick={() => reissue(l)} title={t('links.revokedHint')}>
+                              {t('links.reissueRevoked')}
+                            </button>
+                          )}
                         </>
                       ) : (
                         <>

@@ -126,7 +126,6 @@ function CasterControls() {
 
   const matchups = sortedMatchups(s.state);
   const stages = sortedStages(s.state);
-  const url = overlayUrl(location.origin, s.eventId, s.token);
 
   return (
     <div className="caster">
@@ -235,7 +234,7 @@ function CasterControls() {
         <PngExport shown={shown} />
 
         <section className="card">
-          <UrlBox label={t('caster.overlayUrl')} url={url} />
+          <OverlayUrl />
         </section>
 
         <CasterTexts shown={shown} />
@@ -393,5 +392,40 @@ function CasterTexts({ shown }: { shown: CasterState }) {
       <MaxCharsControl value={max} onChange={setMax} />
       <AudienceTexts state={s.state} scope={scope} viewTs={viewTime(s.state, shown, s.serverNow())} maxChars={maxChars} />
     </section>
+  );
+}
+
+/** The OBS URL: the caster link's own token, or one made on request for a logged-in caster. */
+function OverlayUrl() {
+  const { t } = useI18n();
+  const s = useStream();
+  const toast = useToast();
+  const [token, setToken] = useState(s.token);
+  if (token !== null) {
+    return (
+      <>
+        <UrlBox label={t('caster.overlayUrl')} url={overlayUrl(location.origin, s.eventId, token)} />
+        {s.token === null && <p className="hint">{t('caster.overlayOnce')}</p>}
+      </>
+    );
+  }
+  const make = async () => {
+    if (!confirm(t('caster.overlayConfirm'))) return;
+    try {
+      setToken((await s.api.overlayToken()).token);
+    } catch (e) {
+      toast.error(e);
+    }
+  };
+  return (
+    <div className="stack">
+      <h3>{t('caster.overlayUrl')}</h3>
+      <p className="hint">{t('caster.overlayHint')}</p>
+      <div>
+        <button type="button" onClick={() => void make()}>
+          {t('caster.overlayMake')}
+        </button>
+      </div>
+    </div>
   );
 }

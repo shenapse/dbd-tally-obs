@@ -1,44 +1,43 @@
-import { Fragment, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Fragment, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import {
   ADMIN_ACTIVITY_DEFAULT,
-  ADMIN_ORGANIZER_LABEL,
-  EXPORT_FORMAT,
-  linkUrl,
   DELETE_GRACE_DAYS,
-  REHEARSAL_DEFAULT_TTL_HOURS,
-  REHEARSAL_MAX_TTL_HOURS,
+  inviteUrl,
+  rolePagePath,
   type AdminActivityResponse,
-  type ExportFile,
-  type I18nText,
-  type Mode,
+  type AdminOrg,
   type LogEntry,
   type RegistryEntry,
 } from '@dto/core';
 import { useI18n } from '../i18n';
+import { AccountPage, RequireLogin } from '../components/Account';
+import { Empty, UrlBox } from '../components/common';
 import { adminApi } from '../lib/api';
 import { describeEntry, type DescribeLog } from '../lib/describe';
-import { BulkBar, filterEvents, STATUS_FILTERS, type StatusFilter } from './AdminBulk';
-import { cleanI18n, emptyI18n, fmtDateTime } from '../lib/format';
+import { fmtDateTime } from '../lib/format';
+import { useSession } from '../lib/session';
 import { useToast } from '../lib/toast';
-import { Empty, Field, I18nTextField, LangToggle, UrlBox } from '../components/common';
-
-const KEY_STORAGE = 'dto.adminKey';
+import { BulkBar, filterEvents, STATUS_FILTERS, type StatusFilter } from './AdminBulk';
 
 export function Admin() {
+  const { t } = useI18n();
+  const { me } = useSession();
+  return (
+    <AccountPage title={t('admin.title')} className="admin">
+      <RequireLogin>{me?.user?.admin ? <AdminBody /> : <p className="notice error">{t('admin.notAdmin')}</p>}</RequireLogin>
+    </AccountPage>
+  );
+}
+
+function AdminBody() {
   const { t, lang } = useI18n();
   const toast = useToast();
-  const [key, setKey] = useState(() => sessionStorage.getItem(KEY_STORAGE) ?? '');
+  const [orgs, setOrgs] = useState<AdminOrg[]>([]);
   const [events, setEvents] = useState<RegistryEntry[] | null>(null);
-  const [name, setName] = useState<I18nText>(emptyI18n);
-  const [mode, setMode] = useState<Mode>('1v4');
-  const [created, setCreated] = useState<{ id: string; url: string } | null>(null);
-  const [busy, setBusy] = useState(false);
   /** Events whose recent changes are shown. */
   const [openActivity, setOpenActivity] = useState<Set<string>>(() => new Set());
   const [acting, setActing] = useState<string | null>(null);
-  /** Organizer links created in this visit, by event id (shown once, like on create). */
-  const [issued, setIssued] = useState<Map<string, string>>(() => new Map());
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -108,13 +107,13 @@ export function Admin() {
     setActing(ev.id);
     try {
       if (kind === 'delete') {
-        const r = await adminApi.deleteEvent(key, ev.id);
+        const r = await adminApi.deleteEvent(ev.id);
         toast.push('success', t('admin.deleted', { n: r.deleted.length }));
       } else if (kind === 'restore') {
-        const r = await adminApi.restoreEvent(key, ev.id);
+        const r = await adminApi.restoreEvent(ev.id);
         toast.push('success', t('admin.restored', { n: r.restored.length }));
       } else {
-        const r = await adminApi.purgeEvent(key, ev.id);
+        const r = await adminApi.purgeEvent(ev.id);
         toast.push('success', t('admin.purged', { n: r.purged.length }));
       }
     } catch (e) {
@@ -125,113 +124,37 @@ export function Admin() {
     }
   };
 
-  const issueOrganizerLink = async (ev: RegistryEntry) => {
-    if (!confirm(t('admin.confirmOrganizerLink', { name: ev.name, label: ADMIN_ORGANIZER_LABEL }))) return;
+  const assignOrg = async (ev: RegistryEntry, orgId: string) => {
+    const org = orgs.find((o) => o.id === orgId);
+    if (!org || !confirm(t('admin.confirmAssign', { name: ev.name, org: org.name }))) return;
     setActing(ev.id);
     try {
-      const r = await adminApi.organizerLink(key, ev.id);
-      const url = linkUrl(location.origin, ev.id, 'organizer', r.token);
-      setIssued((prev) => new Map(prev).set(ev.id, url));
+      await adminApi.assignOrg(ev.id, orgId);
     } catch (e) {
       toast.error(e);
-      void load();
     } finally {
       setActing(null);
+      void load();
     }
-  };
-  const dismissIssued = (id: string) =>
-    setIssued((prev) => {
-      const next = new Map(prev);
-      next.delete(id);
-      return next;
-    });
-
-  const saveKey = (k: string) => {
-    setKey(k);
-    if (k) sessionStorage.setItem(KEY_STORAGE, k);
-    else sessionStorage.removeItem(KEY_STORAGE);
   };
 
   const load = async () => {
     try {
-      const res = await adminApi.listEvents(key);
-      setEvents(res.events.sort((a, b) => b.createdAt - a.createdAt));
+      const [ev, og] = await Promise.all([adminApi.listEvents(), adminApi.listOrgs()]);
+      setEvents(ev.events.sort((a, b) => b.createdAt - a.createdAt));
+      setOrgs(og.orgs);
     } catch (e) {
       toast.error(e);
     }
   };
 
-  const create = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      const res = await adminApi.createEvent(key, { name: cleanI18n(name), mode });
-      setCreated({ id: res.eventId, url: linkUrl(location.origin, res.eventId, 'organizer', res.organizer.token) });
-      setName(emptyI18n());
-      void load();
-    } catch (err) {
-      toast.error(err);
-    } finally {
-      setBusy(false);
-    }
-  };
+  useEffect(() => {
+    void load();
+  }, []);
 
   return (
-    <div className="page narrow admin">
-      <header className="topbar">
-        <div className="brand">
-          <span className="brand-app">{t('app.name')}</span>
-          <span className="brand-event">{t('admin.title')}</span>
-        </div>
-        <div className="topbar-right">
-          <Link to="/docs/api" className="small">
-            {t('admin.apiDocs')}
-          </Link>
-          <LangToggle />
-        </div>
-      </header>
-      <main className="stack">
-        <section className="card">
-          <Field label={t('admin.key')}>
-            <div className="row">
-              <input type="password" className="grow" value={key} onChange={(e) => saveKey(e.target.value)} autoComplete="off" />
-              <button type="button" onClick={load} disabled={!key}>
-                {t('admin.load')}
-              </button>
-              <button type="button" className="btn-ghost" onClick={() => saveKey('')}>
-                {t('admin.forget')}
-              </button>
-            </div>
-          </Field>
-          <div className="hint">{t('admin.keyHint')}</div>
-        </section>
-
-        <section className="card">
-          <h2>{t('admin.create')}</h2>
-          <form onSubmit={create} className="stack">
-            <I18nTextField label={t('common.name')} value={name} onChange={setName} />
-            <Field label={t('admin.mode')}>
-              <select value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
-                <option value="1v4">1v4</option>
-                <option value="1v1">1v1</option>
-              </select>
-            </Field>
-            <div>
-              <button className="btn-primary" disabled={!key || !name.primary.trim() || busy}>
-                {t('common.create')}
-              </button>
-            </div>
-          </form>
-          {created && (
-            <div className="notice success">
-              <p>{t('admin.created')}</p>
-              <UrlBox label={t('admin.organizerLink')} url={created.url} />
-            </div>
-          )}
-        </section>
-
-        <ImportEvent adminKey={key} onImported={load} />
-
+    <>
+      <Orgs orgs={orgs} onCreated={load} />
         {events && (
           <section className="card">
             <h2>{t('admin.events')}</h2>
@@ -257,7 +180,6 @@ export function Admin() {
             )}
             {selectedVisible.length > 0 && (
               <BulkBar
-                adminKey={key}
                 events={events}
                 selected={selectedVisible}
                 onClear={() => setSelected(new Set())}
@@ -290,6 +212,7 @@ export function Admin() {
                     <th>{t('admin.mode')}</th>
                     <th>{t('common.id')}</th>
                     <th>{t('admin.createdAt')}</th>
+                    <th>{t('org.org')}</th>
                     <th>{t('admin.source')}</th>
                     <th>{t('admin.status')}</th>
                     <th>{t('admin.actions')}</th>
@@ -315,6 +238,26 @@ export function Admin() {
                           {ev.id.slice(0, 8)}…
                         </td>
                         <td>{fmtDateTime(ev.createdAt, lang)}</td>
+                        <td>
+                          {ev.orgId ? (
+                            <Link to={`/orgs/${ev.orgId}`}>{ev.orgName ?? ev.orgId}</Link>
+                          ) : (
+                            <select
+                              aria-label={t('admin.assignOrg', { name: ev.name })}
+                              title={t('admin.assignHint')}
+                              value=""
+                              disabled={acting === ev.id || orgs.length === 0}
+                              onChange={(e) => void assignOrg(ev, e.target.value)}
+                            >
+                              <option value="">{t('admin.noOrg')}</option>
+                              {orgs.map((o) => (
+                                <option key={o.id} value={o.id}>
+                                  {o.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </td>
                         <td className="small">
                           {ev.sandboxOf ? (
                             <span title={ev.sandboxOf}>
@@ -366,9 +309,9 @@ export function Admin() {
                               </>
                             ) : (
                               <>
-                                <button type="button" className="btn-sm" disabled={acting === ev.id} onClick={() => issueOrganizerLink(ev)}>
-                                  {t('admin.getOrganizerLink')}
-                                </button>
+                                <Link className="btn btn-sm" to={rolePagePath(ev.id, 'organizer')}>
+                                  {t('org.open')}
+                                </Link>
                                 <button type="button" className="btn-sm btn-danger" disabled={acting === ev.id} onClick={() => act(ev, 'delete')}>
                                   {t('common.delete')}
                                 </button>
@@ -377,25 +320,10 @@ export function Admin() {
                           </div>
                         </td>
                       </tr>
-                      {issued.has(ev.id) && !ev.deletedAt && (
-                        <tr className="activity-row">
-                          <td colSpan={8}>
-                            <div className="notice success stack-tight">
-                              <div className="row between">
-                                <span>{t('admin.organizerLinkIssued', { name: ev.name })}</span>
-                                <button type="button" className="btn-sm btn-ghost" onClick={() => dismissIssued(ev.id)}>
-                                  {t('common.close')}
-                                </button>
-                              </div>
-                              <UrlBox label={t('admin.organizerLink')} url={issued.get(ev.id)!} />
-                            </div>
-                          </td>
-                        </tr>
-                      )}
                       {openActivity.has(ev.id) && (
                         <tr className="activity-row">
-                          <td colSpan={8}>
-                            <Activity adminKey={key} eventId={ev.id} />
+                          <td colSpan={9}>
+                            <Activity eventId={ev.id} />
                           </td>
                         </tr>
                       )}
@@ -406,13 +334,12 @@ export function Admin() {
             )}
           </section>
         )}
-      </main>
-    </div>
+    </>
   );
 }
 
 /** An admin's look at the latest changes of one event (GET /api/admin/events/:id/activity). */
-function Activity({ adminKey, eventId }: { adminKey: string; eventId: string }) {
+function Activity({ eventId }: { eventId: string }) {
   const { t, lang } = useI18n();
   const toast = useToast();
   const [data, setData] = useState<AdminActivityResponse | null>(null);
@@ -420,7 +347,7 @@ function Activity({ adminKey, eventId }: { adminKey: string; eventId: string }) 
 
   const load = async () => {
     try {
-      setData(await adminApi.activity(adminKey, eventId, ADMIN_ACTIVITY_DEFAULT));
+      setData(await adminApi.activity(eventId, ADMIN_ACTIVITY_DEFAULT));
       setFailed(false);
     } catch (e) {
       setFailed(true);
@@ -429,7 +356,7 @@ function Activity({ adminKey, eventId }: { adminKey: string; eventId: string }) 
   };
   useEffect(() => {
     void load();
-  }, [adminKey, eventId]);
+  }, [eventId]);
 
   if (!data) return failed ? null : <p className="muted small">{t('common.loading')}</p>;
   const all = [...data.entries, ...data.related];
@@ -469,83 +396,70 @@ function Activity({ adminKey, eventId }: { adminKey: string; eventId: string }) 
   );
 }
 
-/** POST /api/admin/import from an export file picked on disk. */
-function ImportEvent({ adminKey, onImported }: { adminKey: string; onImported: () => void }) {
-  const { t } = useI18n();
+/** Organizations: creating one gives a one-use invite for its first organizer. */
+function Orgs({ orgs, onCreated }: { orgs: readonly AdminOrg[]; onCreated: () => Promise<void> }) {
+  const { t, lang } = useI18n();
   const toast = useToast();
-  const [file, setFile] = useState<ExportFile | null>(null);
-  const [sandbox, setSandbox] = useState(false);
-  const [ttl, setTtl] = useState(REHEARSAL_DEFAULT_TTL_HOURS);
+  const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
-  const [created, setCreated] = useState<string | null>(null);
-
-  const pick = async (e: ChangeEvent<HTMLInputElement>) => {
-    setFile(null);
-    setCreated(null);
-    const f = e.target.files?.[0];
-    if (!f) return;
-    try {
-      const data = JSON.parse(await f.text()) as Partial<ExportFile>;
-      if (data?.format !== EXPORT_FORMAT || !Array.isArray(data.entries) || !data.event) throw new Error('format');
-      setFile(data as ExportFile);
-      setSandbox(!!data.event.sandbox);
-    } catch {
-      toast.push('error', t('admin.importBadFile'));
-      e.target.value = '';
-    }
-  };
-
-  const submit = async (e: FormEvent) => {
+  const [fresh, setFresh] = useState<{ name: string; url: string } | null>(null);
+  const create = async (e: FormEvent) => {
     e.preventDefault();
-    if (!file) return;
     setBusy(true);
     try {
-      const ttlHours = Math.min(REHEARSAL_MAX_TTL_HOURS, Math.max(1, Math.round(ttl)));
-      const res = await adminApi.importEvent(adminKey, { file, ...(sandbox ? { sandbox: true, ttlHours } : {}) });
-      setCreated(linkUrl(location.origin, res.eventId, 'organizer', res.organizer.token));
-      onImported();
+      const r = await adminApi.createOrg({ name: name.trim() });
+      setFresh({ name: r.org.name, url: inviteUrl(location.origin, r.invite.token) });
+      setName('');
+      await onCreated();
     } catch (err) {
       toast.error(err);
     } finally {
       setBusy(false);
     }
   };
-
   return (
-    <section className="card">
-      <h2>{t('admin.import')}</h2>
-      <p className="hint">{t('admin.importDesc')}</p>
-      <form onSubmit={submit} className="stack">
-        <Field label={t('admin.importFile')}>
-          <input type="file" accept="application/json,.json" onChange={pick} />
-        </Field>
-        {file && (
-          <p className="muted small">
-            {t('admin.importSummary', { name: file.event.name.primary, entries: file.entries.length, links: file.links.length })}
-          </p>
-        )}
-        <div className="row wrap">
-          <label className="check self-end">
-            <input type="checkbox" checked={sandbox} onChange={(e) => setSandbox(e.target.checked)} />
-            {t('admin.importSandbox')}
-          </label>
-          {sandbox && (
-            <Field label={t('admin.importTtl')}>
-              <input type="number" min={1} max={REHEARSAL_MAX_TTL_HOURS} value={ttl} onChange={(e) => setTtl(Number(e.target.value))} />
-            </Field>
-          )}
-        </div>
-        <div>
-          <button className="btn-primary" disabled={!adminKey || !file || busy}>
-            {t('admin.import')}
-          </button>
-        </div>
+    <section className="card stack">
+      <h2>{t('admin.orgs')}</h2>
+      <form className="row" onSubmit={create}>
+        <input className="grow" maxLength={80} placeholder={t('org.name')} aria-label={t('org.name')} value={name} onChange={(e) => setName(e.target.value)} />
+        <button className="btn-primary" disabled={!name.trim() || busy}>
+          {t('admin.createOrg')}
+        </button>
       </form>
-      {created && (
+      {fresh && (
         <div className="notice success stack">
-          <p>{t('admin.imported')}</p>
-          <UrlBox label={t('admin.organizerLink')} url={created} />
-          <p className="hint">{t('admin.importedLinks')}</p>
+          <p>{t('admin.orgCreated', { org: fresh.name })}</p>
+          <UrlBox label={t('org.inviteUrl', { role: t('role.organizer') })} url={fresh.url} />
+        </div>
+      )}
+      {orgs.length === 0 ? (
+        <Empty>{t('admin.noOrgs')}</Empty>
+      ) : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t('org.name')}</th>
+                <th>{t('role.organizer')}</th>
+                <th>{t('org.members')}</th>
+                <th>{t('admin.events')}</th>
+                <th>{t('admin.createdAt')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {orgs.map((o) => (
+                <tr key={o.id}>
+                  <td>
+                    <Link to={`/orgs/${o.id}`}>{o.name}</Link>
+                  </td>
+                  <td>{o.organizers === 0 ? <span className="tag tag-warn">{t('admin.noOrganizer')}</span> : o.organizers}</td>
+                  <td>{o.members}</td>
+                  <td>{o.events}</td>
+                  <td>{fmtDateTime(o.createdAt, lang)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
     </section>
