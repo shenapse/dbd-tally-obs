@@ -175,6 +175,37 @@ export function openApiDocument(): Json {
           },
         },
       },
+      '/api/e/{eventId}/overlay': {
+        get: {
+          tags: ['read'],
+          summary: 'Ready-to-show data for custom overlays',
+          description:
+            'Names in one language, scores, resolved bracket slots, and metric values with penalties. With a caster\'s token (use the read-only one ' +
+            'in the HTML template from the caster page) it follows the caster: matchup, scene, language, delay and hold. An API key must name a `matchup`; ' +
+            'ids are in `matchups`. For live updates use the WebSocket with `"view":"overlay"`.',
+          parameters: [
+            eventIdParam,
+            { name: 'lang', in: 'query', required: false, description: 'Default: the caster\'s, else `en`.', schema: { type: 'string', enum: ['en', 'ja'] } },
+            { name: 'matchup', in: 'query', required: false, description: 'Matchup id. Default: the caster\'s.', schema: { type: 'string' } },
+            {
+              name: 'focus',
+              in: 'query',
+              required: false,
+              description: 'Stage or group id for `groups` and `stage`. Default: the caster\'s, else those of the matchup.',
+              schema: { type: 'string' },
+            },
+            delayParam,
+          ],
+          responses: {
+            '200': {
+              description: 'What an overlay should show now.',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/OverlayData' } } },
+            },
+            '400': errorResponse('Invalid parameter (`invalid_request`, `invalid_delay`).'),
+            ...commonErrors,
+          },
+        },
+      },
       '/api/e/{eventId}/ws': {
         get: {
           tags: ['read'],
@@ -196,6 +227,15 @@ export function openApiDocument(): Json {
             '- `{"type":"error","error":code}`: e.g. `unauthorized`, `auth_timeout`, `revoked`, `reissued`, `expired`;',
             '  the socket is then closed (4000 auth timeout, 4001 unauthorized/revoked/reissued, 4010 expired).',
             '- `{"type":"pong"}` in reply to `{"type":"ping"}` (send one every ~30 s to keep proxies happy).',
+            '',
+            'For custom overlays, authenticate with `"view":"overlay"` instead of `after`, plus optional `lang`, `matchup` and `focus`:',
+            '',
+            '```json',
+            '{"type":"auth","token":"<token>","view":"overlay","lang":"ja"}',
+            '```',
+            '',
+            'The socket then sends `{"type":"overlay", ...OverlayData}` (always complete) after `welcome` and on every change,',
+            'including what the caster selects, and no `log` messages.',
             '',
             'For api keys the socket uses the key\'s minimum delay.',
           ].join('\n'),
@@ -299,6 +339,44 @@ export function openApiDocument(): Json {
             state: { $ref: '#/components/schemas/TournamentState' },
             cursor: { type: 'integer' },
             ahead: { type: 'boolean' },
+          },
+        },
+        OverlayData: {
+          type: 'object',
+          description: 'TypeScript type `OverlayData` in packages/core/src/overlayData.ts. Sides are `a` and `b`; numbers of sets and halves start at 1.',
+          required: ['cursor', 'viewTs', 'delayMs', 'lang', 'caster', 'event', 'matchup', 'stage', 'groups', 'matchups'],
+          properties: {
+            cursor: { type: 'integer', description: 'Last log entry contained in this data.' },
+            viewTs: { type: 'integer', description: 'Stream time (server ms) the values are computed for.' },
+            delayMs: { type: 'integer' },
+            lang: { type: 'string', enum: ['en', 'ja'] },
+            caster: {
+              type: ['object', 'null'],
+              description:
+                '`{scene: scoreboard|gameResult|matchupFinal|groupTable|bracket, visible, hold, layout: {anchor, offsetX, offsetY, scale}}`; null for API keys. ' +
+                'Hide your overlay while `visible` is false.',
+            },
+            event: { type: 'object', description: '`{name, mode, rehearsal, primary, accent, logoUrl}` (`primary`/`accent`: theme colors).' },
+            matchup: {
+              type: ['object', 'null'],
+              description:
+                '`{id, context, bestOf, a, b, winner, current: {game, half, marked}, games}`. `a`/`b`: `{id, name, short, color, logoUrl, players, score, role: killer|survivor|null, metrics}` ' +
+                '(`metrics` of the current half; `id` and `name` are null while the slot is undecided). ' +
+                '`games`: `{number, killer, map, pickedBy, winner: a|b|draw|null, halves: [{number, killer: a|b|null, a: Metric[], b: Metric[]}, …]}`. ' +
+                'Metric: `{id, label, kind: count|time, value, max, ticking, penalty}`; times are in ms, penalties are already in `value`. ' +
+                'While `ticking`, add the time since the message arrived, up to `max`.',
+            },
+            stage: { type: ['object', 'null'], description: '`{id, kind, label}` of the stage in focus.' },
+            groups: {
+              type: 'array',
+              items: { type: 'object' },
+              description: 'Tables of the groups in focus: `{id, label, rows: [{id, name, short, color, logoUrl, rank, advances, played, wins, losses, totals: Metric[]}]}`.',
+            },
+            matchups: {
+              type: 'array',
+              items: { type: 'object' },
+              description: 'All matchups: `{id, stageId, groupId, round, context, a, b, winner}`; `a`/`b`: `{id, name, short, color, logoUrl, score}`.',
+            },
           },
         },
         I18nText: {

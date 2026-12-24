@@ -116,6 +116,15 @@ Optional. Participant texts can be sent to one Discord channel through a channel
 - **PNG export**: casters can save the current scene as a 1920×1080 PNG, with a transparent or solid background.
 - **Overlay layout**: each caster link positions and scales the scoreboard (anchor, offsets, scale).
 
+## Custom overlays
+
+To show the data in your own design, start from the HTML template: **Download HTML template** on the caster page. Edit it, then add it in OBS as a Browser source with *Local file* ticked (1920×1080).
+
+- It connects by itself, reconnects, and follows the caster page: matchup, scene, visibility, language, delay and hold. The delay is enforced by the server, as for the built-in overlay.
+- The file contains a read-only token: it can show the stream, not steer it. Don't publish the file. A caster has one read-only token at a time, and a new one stops the last. Logged-in casters use the same one for the overlay URL and the template.
+- Without a caster, create an API key in Staff & links and download the template there. An API key follows nobody: set `MATCHUP` in the file (opened without one, it lists the ids).
+- The data (`OverlayData`) comes ready to show: names in one language, scores, resolved bracket slots, and hook stages with penalties. Fields are listed in `/docs/api`. Get it once with `GET /api/e/<eventId>/overlay`, or live over the WebSocket with `"view":"overlay"`.
+
 ## Rate limits
 
 - **Admin endpoints** and **login callbacks**: limited per IP.
@@ -143,6 +152,7 @@ Interactive docs: `/docs/api` (rendered from `/api/openapi.json`). See `packages
 ```sh
 curl -H "Authorization: Bearer $TOKEN" https://<host>/api/e/<eventId>/snapshot
 curl -H "Authorization: Bearer $TOKEN" "https://<host>/api/e/<eventId>/log?after=0"
+curl -H "Authorization: Bearer $TOKEN" "https://<host>/api/e/<eventId>/overlay?matchup=<matchupId>"
 ```
 
 Responses never include entries newer than the key's minimum delay.

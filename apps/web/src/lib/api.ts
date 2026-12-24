@@ -169,7 +169,7 @@ export function eventApi(eventId: string, token: string | null) {
     caster: () => r<CasterResponse>('GET', '/caster'),
     patchCaster: (body: CasterPatchRequest) => r<CasterResponse>('PATCH', '/caster', body),
     stepCaster: (body: CasterStepRequest) => r<CasterResponse>('POST', '/caster/step', body),
-    /** Logged-in casters: a read-only token for OBS. Replaces the last one. */
+    /** Casters: a read-only token for OBS. Replaces the last one. */
     overlayToken: () => r<{ token: string }>('POST', '/caster/overlay-token'),
     staff: () => r<EventStaffResponse>('GET', '/staff'),
     setStaffRole: (userId: string, role: GrantRole | null) => r<EventStaffResponse>('PUT', `/staff/${encodeURIComponent(userId)}`, { role }),

@@ -178,6 +178,7 @@ export function ApiDocs() {
           </label>
           <CodeBox label={t('docs.snapshotEx')} value={`${tokenLine}\n${ex.snapshot}`} />
           <CodeBox label={t('docs.logEx')} value={`${tokenLine}\n${ex.log}`} />
+          <CodeBox label={t('docs.overlayEx')} value={`${tokenLine}\n${ex.overlay}`} />
           <CodeBox label={t('docs.delayEx')} value={`${tokenLine}\n${ex.delay}`} />
         </section>
 

@@ -943,6 +943,14 @@ export const en = {
   'err.organizer_login_only': 'Organizers of this event log in; there are no organizer links',
   'err.already_in_org': 'This event already belongs to an organization',
   'err.invalid_invite': 'This invite is no longer valid',
+
+  'custom.title': 'Custom overlay',
+  'custom.casterHint': 'To design your own overlay, download this HTML file, edit it, and add it in OBS as a Browser source with "Local file" ticked. It follows this page: matchup, scene, language, delay and hold.',
+  'custom.apiHint': 'An HTML file to build your own overlay from, filled in with this key. Edit it and add it in OBS as a Browser source with "Local file" ticked. An API key follows no caster: open the file once to see the matchup ids, and set one in it.',
+  'custom.secret': 'The file contains a secret read-only token, so don\'t publish it.',
+  'custom.download': 'Download HTML template',
+  'custom.confirm': 'Create a template with a new read-only token? Templates you downloaded from this link before stop working. The overlay URL keeps working.',
+  'docs.overlayEx': 'Ready-to-show data for custom overlays',
 } as const;
 
 export type MessageKey = keyof typeof en;

@@ -1,5 +1,6 @@
 import { linkUrl, overlayUrl, type LinkInfo } from '@dto/core';
 import { useT } from '../i18n';
+import { downloadCustomTemplate } from '../overlay/customTemplate';
 import { CopyButton, UrlBox } from './common';
 
 export const apiBaseUrl = (origin: string, eventId: string) => `${origin}/api/e/${eventId}`;
@@ -11,6 +12,7 @@ export function curlExamples(origin: string, eventId: string, token: string) {
   return {
     snapshot: `curl ${auth} "${base}/snapshot?lang=en"`,
     log: `curl ${auth} "${base}/log?after=0"`,
+    overlay: `curl ${auth} "${base}/overlay?lang=en"`,
     delay: `curl ${auth} "${base}/snapshot?delay=120000"`,
   };
 }
@@ -40,6 +42,15 @@ export function ApiKeyUrls({ eventId, token }: { eventId: string; token: string 
       <div className="urlbox-label">{t('links.apiExamples')}</div>
       <CodeBox label={t('docs.snapshotEx')} value={ex.snapshot} />
       <CodeBox label={t('docs.logEx')} value={ex.log} />
+      <div className="urlbox-label">{t('custom.title')}</div>
+      <p className="hint">
+        {t('custom.apiHint')} {t('custom.secret')}
+      </p>
+      <div>
+        <button type="button" onClick={() => downloadCustomTemplate(eventId, token)}>
+          {t('custom.download')}
+        </button>
+      </div>
       <a href={`/docs/api?event=${eventId}`} target="_blank" rel="noreferrer" className="small">
         {t('links.apiDocs')} ↗
       </a>

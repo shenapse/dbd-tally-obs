@@ -10,6 +10,7 @@ export * from './permissions';
 export * from './validate';
 export * from './delay';
 export * from './selectors';
+export * from './overlayData';
 export * from './api';
 export * from './accounts';
 export * from './generators/roundRobin';

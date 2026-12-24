@@ -8,6 +8,8 @@ import {
   ImportRequestSchema,
   MAX_DELAY_MS,
   OVERLAY_ANCHORS,
+  OverlaySelectionSchema,
+  overlayData,
   PrivateEventInfoSchema,
   PrivateMatchupInfoSchema,
   PrivateTeamInfoSchema,
@@ -59,6 +61,8 @@ import {
   type DiscordSend,
   type DiscordSendResponse,
   type DiscordStatus,
+  type OverlayData,
+  type OverlaySelection,
   type Role,
   type UserEventRole,
   type SnapshotResponse,
@@ -90,6 +94,8 @@ interface Link {
   userId: string | null;
   /** Users: time of the last role change pushed by the worker (`syncUser`). */
   syncedAt: number;
+  /** Role links of casters: hash of the read-only overlay token, if one was made. */
+  overlayHash: string | null;
 }
 
 /** Internal request header: the logged-in user (URI-encoded RoomUser JSON), set by the worker only. */
@@ -132,6 +138,10 @@ type Attachment =
       delayMs: number;
       /** Opened with a login session (not with a token). */
       session?: boolean;
+      /** Opened with a read-only overlay token. */
+      readOnly?: boolean;
+      /** Gets `overlay` messages (with this selection) instead of the log. */
+      overlay?: OverlaySelection;
     };
 type AuthedAttachment = Extract<Attachment, { authed: true }>;
 
@@ -362,6 +372,8 @@ export class EventRoom extends DurableObject<Env> {
       this.sql.exec('ALTER TABLE links ADD COLUMN user_id TEXT');
       this.sql.exec('ALTER TABLE links ADD COLUMN synced_at INTEGER NOT NULL DEFAULT 0');
     }
+    // Rooms created before role links could have an overlay token.
+    if (!cols.some((c) => c.name === 'overlay_hash')) this.sql.exec('ALTER TABLE links ADD COLUMN overlay_hash TEXT');
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'));
   }
 
@@ -409,6 +421,7 @@ export class EventRoom extends DurableObject<Env> {
         imported: number;
         user_id: string | null;
         synced_at: number;
+        overlay_hash: string | null;
       }>('SELECT * FROM links ORDER BY created_at, id');
       for (const r of rows) {
         this.linkCache.set(r.id, {
@@ -422,6 +435,7 @@ export class EventRoom extends DurableObject<Env> {
           imported: !!r.imported,
           userId: r.user_id,
           syncedAt: r.synced_at,
+          overlayHash: r.overlay_hash,
         });
       }
     }
@@ -630,6 +644,7 @@ export class EventRoom extends DurableObject<Env> {
           imported: true,
           userId: null,
           syncedAt: 0,
+          overlayHash: null,
         });
       }
       let org = await this.makeOrganizer(owner);
@@ -870,6 +885,13 @@ export class EventRoom extends DurableObject<Env> {
       case 'GET snapshot':
         if (parts.length === 1) return json(this.snapshot(this.viewFor(link, this.requestedApiDelay(link, url))));
         break;
+      case 'GET overlay':
+        if (parts.length === 1) {
+          const sel = OverlaySelectionSchema.safeParse(Object.fromEntries(url.searchParams));
+          if (!sel.success) fail(400, 'invalid_request', { message: issueMessage(sel.error!) });
+          return json(this.overlay(link, this.viewFor(link, this.requestedApiDelay(link, url)), sel.data!));
+        }
+        break;
       case 'POST events':
         if (parts.length === 1) {
           if (!isStaff(link.role)) fail(403, 'forbidden');
@@ -971,24 +993,29 @@ export class EventRoom extends DurableObject<Env> {
     return fail(404, 'not_found');
   }
 
-  private async linkByToken(token: string | null): Promise<Link | null> {
+  /** `readOnly`: an overlay token. It sits in OBS for the whole event: it can show the stream, not steer it. */
+  private async linkByToken(token: string | null): Promise<{ link: Link; readOnly: boolean } | null> {
     if (!token || !TOKEN_RE.test(token)) return null;
     const hash = await sha256Hex(token);
-    for (const l of this.links().values()) if (l.tokenHash === hash) return l.revoked ? null : l;
+    for (const link of this.links().values()) {
+      if (link.tokenHash !== hash && link.overlayHash !== hash) continue;
+      return link.revoked ? null : { link, readOnly: link.userId !== null || link.overlayHash === hash };
+    }
     return null;
   }
 
   private async linkOf(caller: Caller): Promise<Link> {
     if ('user' in caller) return this.userLink(caller.user);
-    return (await this.linkByToken(caller.token)) ?? fail(401, 'unauthorized');
+    const found = (await this.linkByToken(caller.token)) ?? fail(401, 'unauthorized');
+    if (found.readOnly) fail(403, 'forbidden');
+    return found.link;
   }
 
   private async authenticate(req: Request): Promise<Link> {
     const user = userOf(req);
     if (user) return this.userLink(user);
-    const link = await this.linkOf({ token: linkToken(req) });
-    // An overlay token sits in OBS for the whole event: it can show the stream, not steer it.
-    if (link.userId && req.method !== 'GET') fail(403, 'forbidden');
+    const { link, readOnly } = (await this.linkByToken(linkToken(req))) ?? fail(401, 'unauthorized');
+    if (readOnly && req.method !== 'GET') fail(403, 'forbidden');
     return link;
   }
 
@@ -1081,6 +1108,13 @@ export class EventRoom extends DurableObject<Env> {
     const res: SnapshotResponse = { state, cursor: view.cursor };
     if (view.horizon !== undefined) res.ahead = !!view.ahead;
     return res;
+  }
+
+  /** Ready-to-show data for custom overlays: the reader's view, following the caster's choices for a caster. */
+  private overlay(reader: { id: string; role: Role }, view: View, sel: OverlaySelection): OverlayData {
+    const { state, cursor } = this.snapshot(view);
+    const caster = reader.role === 'caster' ? this.casterState(reader.id) : null;
+    return overlayData(state, { cursor, delayMs: view.delayMs ?? 0, now: this.now(), caster }, sel);
   }
 
   // -------------------------------------------------------------------------
@@ -1455,6 +1489,7 @@ export class EventRoom extends DurableObject<Env> {
       imported: false,
       userId: u.userId,
       syncedAt: 0,
+      overlayHash: null,
     };
   }
 
@@ -1483,18 +1518,23 @@ export class EventRoom extends DurableObject<Env> {
   }
 
   /**
-   * A token for the OBS overlay of a logged-in caster (OBS can't log in). It reads what this caster
-   * may see and nothing else. A new one replaces the last.
+   * A read-only token for a caster's overlays in OBS (which can't log in): it reads what this caster
+   * may see and nothing else. A new one replaces the last. A role link keeps its own token.
    */
   private async newOverlayToken(link: Link): Promise<{ token: string }> {
-    if (!link.userId) fail(409, 'link_has_token');
     const token = randomHex(32);
+    const before = link.tokenHash;
     const hash = await sha256Hex(token);
-    // The role may have changed while hashing.
-    if (link.revoked || link.role !== 'caster') fail(403, 'forbidden');
-    link.tokenHash = hash;
-    this.sql.exec('UPDATE links SET token_hash = ? WHERE id = ?', hash, link.id);
-    this.closeLinkSockets(link.id, 'reissued', 'token');
+    // The role may have changed, or the link been reissued, while hashing.
+    if (link.revoked || link.role !== 'caster' || link.tokenHash !== before) fail(403, 'forbidden');
+    if (link.userId) {
+      link.tokenHash = hash;
+      this.sql.exec('UPDATE links SET token_hash = ? WHERE id = ?', hash, link.id);
+    } else {
+      link.overlayHash = hash;
+      this.sql.exec('UPDATE links SET overlay_hash = ? WHERE id = ?', hash, link.id);
+    }
+    this.closeLinkSockets(link.id, 'reissued', 'readOnly');
     return { token };
   }
 
@@ -1512,6 +1552,7 @@ export class EventRoom extends DurableObject<Env> {
       imported: false,
       userId: null,
       syncedAt: 0,
+      overlayHash: null,
     };
     return { link, token };
   }
@@ -1567,15 +1608,16 @@ export class EventRoom extends DurableObject<Env> {
     this.closeLinkSockets(link.id, 'revoked');
   }
 
-  /** New token for the same link id. The old token stops working; a revoked link is re-enabled. */
+  /** New token for the same link id. The old token and its overlay token stop working; a revoked link is re-enabled. */
   private async reissueLink(linkId: string): Promise<CreateLinkResponse> {
     const link = this.links().get(linkId);
     if (!link || link.userId) return fail(404, 'unknown_link');
     this.assertLinkRole(link.role);
     const token = randomHex(32);
     link.tokenHash = await sha256Hex(token);
+    link.overlayHash = null;
     link.revoked = false;
-    this.sql.exec('UPDATE links SET token_hash = ?, revoked = 0 WHERE id = ?', link.tokenHash, linkId);
+    this.sql.exec('UPDATE links SET token_hash = ?, overlay_hash = NULL, revoked = 0 WHERE id = ?', link.tokenHash, linkId);
     this.closeLinkSockets(linkId, 'reissued');
     return { link: linkInfo(link), token };
   }
@@ -1595,10 +1637,10 @@ export class EventRoom extends DurableObject<Env> {
     }
   }
 
-  /** `only`: just the sockets opened with a token, or just those opened with a login. */
-  private closeLinkSockets(linkId: string, reason: string, only?: 'token' | 'session'): void {
+  /** `only`: just the sockets opened with a token, with a read-only token, or with a login. */
+  private closeLinkSockets(linkId: string, reason: string, only?: 'token' | 'readOnly' | 'session'): void {
     for (const { ws, att } of this.sockets()) {
-      if (att.authed && att.linkId === linkId && (!only || (only === 'session') === !!att.session)) {
+      if (att.authed && att.linkId === linkId && (!only || (only === 'readOnly' ? att.readOnly : (only === 'session') === !!att.session))) {
         send(ws, { type: 'error', error: reason });
         try {
           ws.close(reason === 'access_changed' ? WS_CLOSE.accessChanged : WS_CLOSE.unauthorized, reason);
@@ -1723,7 +1765,7 @@ export class EventRoom extends DurableObject<Env> {
       send(ws, { type: 'error', error: 'invalid_message' });
       return;
     }
-    let msg: { type?: unknown; token?: unknown; after?: unknown };
+    let msg: { type?: unknown; token?: unknown; after?: unknown; view?: unknown };
     try {
       msg = JSON.parse(message);
     } catch {
@@ -1735,9 +1777,12 @@ export class EventRoom extends DurableObject<Env> {
 
     const att = ws.deserializeAttachment() as Attachment | null;
     if (att?.authed) return send(ws, { type: 'error', error: 'already_authenticated' });
+    const sel = msg.view === 'overlay' ? OverlaySelectionSchema.safeParse(msg) : null;
+    if (sel && !sel.success) return send(ws, { type: 'error', error: 'invalid_message', message: issueMessage(sel.error) });
     // A socket opened with a login is that user; what the client says about tokens doesn't matter.
     const user = att?.userLinkId ? this.links().get(att.userLinkId) : undefined;
-    const link = user ? (user.revoked ? null : user) : await this.linkByToken(typeof msg.token === 'string' ? msg.token : null);
+    const found = user ? null : await this.linkByToken(typeof msg.token === 'string' ? msg.token : null);
+    const link = user ? (user.revoked ? null : user) : found?.link;
     const eventId = this.meta('eventId');
     if (!link || !eventId) {
       send(ws, { type: 'error', error: 'unauthorized' });
@@ -1757,13 +1802,17 @@ export class EventRoom extends DurableObject<Env> {
       hz: 0,
       delayMs: link.role === 'api' ? link.delayMs : 0,
       ...(user ? { session: true } : {}),
+      ...(found?.readOnly ? { readOnly: true } : {}),
+      ...(sel ? { overlay: sel.data } : {}),
     };
     send(ws, { type: 'welcome', me: this.me(link, eventId), serverNow: this.now() });
     const view = this.viewForAtt(authed);
-    sendLog(ws, this.logResponse(view, after));
+    if (authed.overlay) this.sendOverlay(ws, authed, view);
+    else sendLog(ws, this.logResponse(view, after));
     authed.sent = view.cursor;
     authed.hz = view.horizon ?? view.cursor;
     ws.serializeAttachment(authed);
+    if (authed.overlay) return this.scheduleAlarm();
     if (isStaff(link.role)) {
       send(ws, { type: 'claims', claims: this.claimInfos() });
       send(ws, { type: 'private', ...this.privateInfo() });
@@ -1827,10 +1876,15 @@ export class EventRoom extends DurableObject<Env> {
     const view = this.viewForAtt(att);
     const hz = view.horizon ?? view.cursor;
     if (view.cursor === att.sent && hz === att.hz) return;
-    sendLog(ws, this.logResponse(view, att.sent));
+    if (!att.overlay) sendLog(ws, this.logResponse(view, att.sent));
+    else if (view.cursor !== att.sent) this.sendOverlay(ws, att, view);
     att.sent = view.cursor;
     att.hz = hz;
     ws.serializeAttachment(att);
+  }
+
+  private sendOverlay(ws: WebSocket, att: AuthedAttachment, view: View): void {
+    send(ws, { type: 'overlay', ...this.overlay({ id: att.linkId, role: att.role }, view, att.overlay ?? {}) });
   }
 
   /** After an append: push to every authenticated socket whose view changed, then reschedule. */
@@ -1844,8 +1898,8 @@ export class EventRoom extends DurableObject<Env> {
     const caster = this.casterResponse(linkId);
     for (const { ws, att } of this.sockets()) {
       if (!att.authed || att.linkId !== linkId) continue;
-      send(ws, { type: 'caster', ...caster });
-      if (reset) att.sent = -1; // invalid `after` → reset log
+      if (!att.overlay) send(ws, { type: 'caster', ...caster });
+      if (reset || att.overlay) att.sent = -1; // invalid `after` → reset log; overlays are always sent whole
       this.pushTo(ws, att);
     }
   }
