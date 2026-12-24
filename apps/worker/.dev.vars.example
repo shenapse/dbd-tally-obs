@@ -1,1 +1,6 @@
-ADMIN_KEY=dev-admin-key
+# Discord application (https://discord.com/developers/applications → OAuth2), see README → Login setup.
+# Redirect URI for local dev: http://localhost:5173/api/auth/discord/callback
+DISCORD_CLIENT_ID=
+DISCORD_CLIENT_SECRET=
+# Your Discord user id (comma separated for several admins).
+ADMIN_DISCORD_IDS=

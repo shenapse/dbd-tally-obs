@@ -1,7 +1,7 @@
 import { SELF } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { EXPORT_FORMAT, type CreateEventResponse, type ExportFile } from '@dto/core';
-import { ADMIN_KEY, M, ORIGIN, client, createEvent, createLink, inc, ref, req, setupMatchup } from './helpers';
+import { EXPORT_FORMAT, type ExportFile } from '@dto/core';
+import { M, addMember, authHeaders, importFile, createOrg, ORIGIN, client, createEvent, createLink, inc, ref, req, setupMatchup, type Auth } from './helpers';
 
 async function richSource() {
   const ev = await createEvent();
@@ -26,12 +26,10 @@ async function richSource() {
   return { ...ev, org, inp, cas };
 }
 
-async function exportOf(eventId: string, token: string) {
-  const res = await SELF.fetch(`${ORIGIN}/api/e/${eventId}/export`, { headers: { Authorization: `Bearer ${token}` } });
+async function exportOf(eventId: string, as: Auth) {
+  const res = await SELF.fetch(`${ORIGIN}/api/e/${eventId}/export`, { headers: authHeaders(as) });
   return { res, body: (await res.json()) as ExportFile };
 }
-
-const importFile = (json: unknown, token = ADMIN_KEY) => req<CreateEventResponse & { error?: string }>('/api/admin/import', { method: 'POST', token, json });
 
 describe('export', () => {
   it('exports metadata, links without secrets and the full log', async () => {
@@ -64,7 +62,6 @@ describe('import', () => {
     expect(r.status).toBe(201);
     const { eventId, organizer } = r.body;
     expect(eventId).not.toBe(src.eventId);
-    expect(file.links.map((l) => l.id)).not.toContain(organizer.linkId);
 
     const imp = client(eventId, organizer.token);
     const snap = (await imp.get('/snapshot')).body;
@@ -76,7 +73,10 @@ describe('import', () => {
     for (const l of file.links) {
       expect(links).toContainEqual(expect.objectContaining({ id: l.id, role: l.role, label: l.label, delayMs: l.delayMs, revoked: true }));
     }
-    expect(links).toContainEqual(expect.objectContaining({ id: organizer.linkId, role: 'organizer', revoked: false }));
+    // The importing organizer is a login, not a link; an old organizer link can't be revived.
+    expect(links).toHaveLength(file.links.length);
+    const back = await imp.post(`/links/${src.organizer.linkId}/reissue`);
+    expect([back.status, back.body.error]).toEqual([403, 'organizer_login_only']);
     // Old tokens are not valid on the imported event.
     expect((await client(eventId, src.cas.token).get('/me')).status).toBe(401);
     expect((await client(eventId, src.organizer.token).get('/me')).status).toBe(401);
@@ -92,7 +92,7 @@ describe('import', () => {
     const actors = (await imp.get('/actors')).body.actors;
     expect(actors).toContainEqual({ linkId: src.inp.link.id, role: 'inputter', label: 'inputter link' });
 
-    const list = await req('/api/admin/events', { token: ADMIN_KEY });
+    const list = await req('/api/admin/events', { admin: true });
     expect(list.body.events).toContainEqual(
       expect.objectContaining({ id: eventId, name: 'Test Cup', mode: '1v4', sandbox: false, expiresAt: null }),
     );
@@ -121,21 +121,24 @@ describe('import', () => {
     const state = (await client(r.body.eventId, r.body.organizer.token).get('/snapshot')).body.state;
     expect(state.config.sandbox).toBe(true);
     expect(state.config.mode).toBe('1v1');
-    const list = await req('/api/admin/events', { token: ADMIN_KEY });
+    const list = await req('/api/admin/events', { admin: true });
     const row = list.body.events.find((e: { id: string }) => e.id === r.body.eventId);
     expect(row).toMatchObject({ sandbox: true, sandboxOf: null });
     expect(row.expiresAt).toBeGreaterThan(Date.now() + 2.9 * 3_600_000);
     expect(row.expiresAt).toBeLessThanOrEqual(Date.now() + 3 * 3_600_000);
   });
 
-  it('requires ADMIN_KEY and rejects bad files', async () => {
+  it('needs an organizer and rejects bad files', async () => {
     const src = await richSource();
     const { body: file } = await exportOf(src.eventId, src.organizer.token);
 
-    expect((await importFile({ file }, src.organizer.token)).status).toBe(401);
-    expect((await req('/api/admin/import', { method: 'POST', json: { file } })).status).toBe(401);
+    const { orgId, organizer } = await createOrg();
+    const path = `/api/orgs/${orgId}/import`;
+    expect((await req(path, { method: 'POST', token: src.organizer.token, json: { file } })).status).toBe(401);
+    expect((await req(path, { method: 'POST', json: { file } })).status).toBe(401);
+    expect((await req(path, { method: 'POST', as: await addMember(orgId, organizer, 'operator'), json: { file } })).status).toBe(403);
 
-    const raw = await req('/api/admin/import', { method: 'POST', token: ADMIN_KEY, body: '{nope' });
+    const raw = await req(path, { method: 'POST', as: organizer, body: '{nope' });
     expect(raw.status).toBe(400);
     expect(raw.body.error).toBe('invalid_json');
 

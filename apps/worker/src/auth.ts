@@ -33,9 +33,3 @@ export function linkToken(req: Request): string | null {
   const t = bearer(req);
   return t && TOKEN_RE.test(t) ? t : null;
 }
-
-export async function isAdmin(req: Request, adminKey: string | undefined): Promise<boolean> {
-  const t = bearer(req);
-  if (!t || !adminKey) return false;
-  return safeEqual(t, adminKey);
-}

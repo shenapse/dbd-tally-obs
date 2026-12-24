@@ -55,7 +55,7 @@ describe('text formats', () => {
     await s.org.append(setTexts([fmt('x', '{teamA}')]));
     const reh = await client(s.eventId, s.organizer.token).post<RehearsalResponse>('/rehearsal', {});
     expect(reh.status).toBe(201);
-    const c = client(reh.body.eventId, reh.body.organizer.token);
+    const c = client(reh.body.eventId, reh.body.organizer!.token);
     expect((await c.get('/snapshot')).body.state.audienceFormats).toEqual([fmt('x', '{teamA}')]);
     expect((await c.get('/private')).body.event.participantFormats).toEqual(formats);
   });

@@ -2,7 +2,7 @@ import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import type { DiscordSendResponse, DiscordStatus, ExportFile, PrivateInfo, RehearsalResponse } from '@dto/core';
 import type { EventRoom } from '../src/eventRoom';
-import { ADMIN_KEY, M, client, createEvent, createLink, openSocket, req, room, setupMatchup } from './helpers';
+import { M, client, createEvent, importFile, createLink, openSocket, req, room, setupMatchup } from './helpers';
 
 const HOOK = `https://discord.com/api/webhooks/123456789012345678/${'tok_EN-1'.repeat(8)}`;
 const U1 = '111111111111111111';
@@ -197,12 +197,12 @@ describe('discord', () => {
 
     const reh = await s.org.post<RehearsalResponse>('/rehearsal', {});
     expect(reh.status).toBe(201);
-    const sb = client(reh.body.eventId, reh.body.organizer.token);
+    const sb = client(reh.body.eventId, reh.body.organizer!.token);
     expect((await sb.get('/private')).body.teams).toEqual({ ta: { mentions: [{ kind: 'user', id: U1 }] } });
     expect((await sb.get('/discord')).body).toEqual({ connected: false, sends: [] });
 
     const calls = await fakeDiscord(reh.body.eventId);
-    await put(reh.body.eventId, reh.body.organizer.token, '/discord/webhook', { url: HOOK });
+    await put(reh.body.eventId, reh.body.organizer!.token, '/discord/webhook', { url: HOOK });
     const r = await sb.post<DiscordSendResponse>('/discord/send', call());
     expect(r.status).toBe(200);
     expect(r.body.send.rehearsal).toBe(true);
@@ -224,7 +224,7 @@ describe('discord', () => {
     expect(text).not.toContain('tok_EN');
     expect(text).not.toContain('msg1');
 
-    const imp = await req('/api/admin/import', { method: 'POST', token: ADMIN_KEY, json: { file } });
+    const imp = await importFile({ file });
     expect(imp.status).toBe(201);
     const c = client(imp.body.eventId, imp.body.organizer.token);
     expect((await c.get('/private')).body.teams).toEqual({ tb: { mentions: [{ kind: 'role', id: R1 }] } });

@@ -1,7 +1,7 @@
 import { SELF } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import type { CreateEventResponse, ExportFile, PrivateInfo, RehearsalResponse } from '@dto/core';
-import { ADMIN_KEY, M, ORIGIN, client, createEvent, createLink, openSocket, req, settle, setupMatchup } from './helpers';
+import type { ExportFile, PrivateInfo, RehearsalResponse } from '@dto/core';
+import { M, ORIGIN, client, createEvent, importFile, createLink, openSocket, req, settle, setupMatchup } from './helpers';
 
 const FOOTER = { participantFooter: { primary: 'Check in on Discord 15 min early', ja: '15分前にチェックイン' } };
 const LOBBY = { startTime: '19:30', lobby: 'code ZXCV / pw 1234', note: 'stream delay 2 min' };
@@ -126,7 +126,7 @@ describe('private notes', () => {
     expect(file.private).toEqual({ event: FOOTER, matchups: { [M]: LOBBY }, teams: {} });
 
     const withGhost = { ...file, private: { event: FOOTER, matchups: { [M]: LOBBY, ghost: { note: 'gone' } } } };
-    const imp = await req<CreateEventResponse>('/api/admin/import', { method: 'POST', token: ADMIN_KEY, json: { file: withGhost } });
+    const imp = await importFile({ file: withGhost });
     expect(imp.status).toBe(201);
     expect((await client(imp.body.eventId, imp.body.organizer.token).get('/private')).body).toEqual({
       event: FOOTER,
@@ -136,13 +136,13 @@ describe('private notes', () => {
 
     // Older exports without `private` import fine.
     const { private: _omit, ...old } = file;
-    const imp2 = await req<CreateEventResponse>('/api/admin/import', { method: 'POST', token: ADMIN_KEY, json: { file: old } });
+    const imp2 = await importFile({ file: old });
     expect(imp2.status).toBe(201);
     expect((await client(imp2.body.eventId, imp2.body.organizer.token).get('/private')).body).toEqual({ event: {}, matchups: {}, teams: {} });
 
     const reh = await s.org.post<RehearsalResponse>('/rehearsal', {});
     expect(reh.status).toBe(201);
-    expect((await client(reh.body.eventId, reh.body.organizer.token).get('/private')).body).toEqual({
+    expect((await client(reh.body.eventId, reh.body.organizer!.token).get('/private')).body).toEqual({
       event: FOOTER,
       matchups: {},
       teams: {},
