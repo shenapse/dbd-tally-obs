@@ -26,6 +26,7 @@ import { Field, UrlBox } from '../components/common';
 import { EventPage } from '../components/EventPage';
 import { AudienceTexts, defaultScope, MaxCharsControl, ScopePicker, useMaxChars, type TextScope } from '../components/Texts';
 import { downloadDataUrl, pngFileName, renderScenePng, type PngBackdrop } from '../overlay/exportPng';
+import { downloadCustomTemplate } from '../overlay/customTemplate';
 import { LiveOverlay, viewTime } from '../overlay/LiveOverlay';
 import '../overlay/overlay.css';
 
@@ -233,9 +234,7 @@ function CasterControls() {
 
         <PngExport shown={shown} />
 
-        <section className="card">
-          <OverlayUrl />
-        </section>
+        <OverlaySources />
 
         <CasterTexts shown={shown} />
       </div>
@@ -395,37 +394,67 @@ function CasterTexts({ shown }: { shown: CasterState }) {
   );
 }
 
-/** The OBS URL: the caster link's own token, or one made on request for a logged-in caster. */
-function OverlayUrl() {
+/**
+ * What goes into OBS: the overlay URL (the caster link's own token, or one made on request for a
+ * logged-in caster) and the template for a custom overlay, which always gets a read-only token.
+ */
+function OverlaySources() {
   const { t } = useI18n();
   const s = useStream();
   const toast = useToast();
-  const [token, setToken] = useState(s.token);
-  if (token !== null) {
-    return (
-      <>
-        <UrlBox label={t('caster.overlayUrl')} url={overlayUrl(location.origin, s.eventId, token)} />
-        {s.token === null && <p className="hint">{t('caster.overlayOnce')}</p>}
-      </>
-    );
-  }
-  const make = async () => {
-    if (!confirm(t('caster.overlayConfirm'))) return;
+  const [readToken, setReadToken] = useState<string | null>(null);
+  const urlToken = s.token ?? readToken;
+
+  /** A new read-only token (it replaces the last one), or null if declined or failed. */
+  const make = async (question: string): Promise<string | null> => {
+    if (!confirm(question)) return null;
     try {
-      setToken((await s.api.overlayToken()).token);
+      const { token } = await s.api.overlayToken();
+      setReadToken(token);
+      return token;
     } catch (e) {
       toast.error(e);
+      return null;
     }
   };
+  const download = async () => {
+    const token = readToken ?? (await make(t(s.token === null ? 'caster.overlayConfirm' : 'custom.confirm')));
+    if (token) downloadCustomTemplate(s.eventId, token);
+  };
+
   return (
-    <div className="stack">
-      <h3>{t('caster.overlayUrl')}</h3>
-      <p className="hint">{t('caster.overlayHint')}</p>
-      <div>
-        <button type="button" onClick={() => void make()}>
-          {t('caster.overlayMake')}
-        </button>
-      </div>
-    </div>
+    <>
+      <section className="card stack">
+        {urlToken !== null ? (
+          <>
+            <UrlBox label={t('caster.overlayUrl')} url={overlayUrl(location.origin, s.eventId, urlToken)} />
+            {s.token === null && <p className="hint">{t('caster.overlayOnce')}</p>}
+          </>
+        ) : (
+          <>
+            <h3>{t('caster.overlayUrl')}</h3>
+            <p className="hint">{t('caster.overlayHint')}</p>
+            <div>
+              <button type="button" onClick={() => void make(t('caster.overlayConfirm'))}>
+                {t('caster.overlayMake')}
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+      <section className="card stack">
+        <h3>{t('custom.title')}</h3>
+        <p className="hint">{t('custom.casterHint')}</p>
+        <p className="hint">{t('custom.secret')}</p>
+        <div className="row wrap">
+          <button type="button" onClick={() => void download()}>
+            {t('custom.download')}
+          </button>
+          <a href="/docs/api" target="_blank" rel="noreferrer" className="small">
+            {t('links.apiDocs')} ↗
+          </a>
+        </div>
+      </section>
+    </>
   );
 }

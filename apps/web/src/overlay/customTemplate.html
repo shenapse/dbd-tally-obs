@@ -1,0 +1,182 @@
+<!doctype html>
+<!--
+  dbd-tally-obs: custom overlay template / 自作オーバーレイのひな形
+
+  EN: In OBS, add a Browser source, tick "Local file", pick this file, and set 1920×1080.
+      Change the HTML and CSS as you like; the script at the bottom fills in the data.
+      This file contains a read-only token: don't publish it.
+  JA: OBSで「ブラウザ」ソースを追加し、「ローカルファイル」にチェックを入れてこのファイルを選び、
+      サイズを1920×1080にします。HTMLとCSSは自由に変更できます。データは末尾のスクリプトが入れます。
+      このファイルには閲覧専用トークンが含まれているため、公開しないでください。
+
+  Data / データの項目: __ORIGIN__/docs/api  (OverlayData)
+-->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>Custom overlay</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: transparent; color: #fff;
+         font-family: "Noto Sans JP", "Yu Gothic UI", "Segoe UI", sans-serif; }
+  [hidden] { display: none !important; }
+
+  /* Scoreboard / スコアボード */
+  #scoreboard { position: absolute; top: 32px; left: 50%; transform: translateX(-50%); display: flex; align-items: stretch;
+                background: rgba(10, 12, 18, .88); border-radius: 12px; overflow: hidden; }
+  .team { width: 560px; padding: 14px 24px; border-bottom: 6px solid var(--team, #666); }
+  .team.b { text-align: right; }
+  .name { font-size: 36px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .metrics { min-height: 28px; font-size: 22px; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+  .metric + .metric { margin-left: 18px; }
+  .center { min-width: 260px; padding: 10px 20px; text-align: center; }
+  #score { font-size: 48px; font-weight: 800; line-height: 1.1; }
+  #info, #context { font-size: 18px; color: #cbd5e1; }
+
+  /* Group table / グループ表 */
+  #groupTable { position: absolute; inset: 120px 260px auto; padding: 32px; background: rgba(10, 12, 18, .92); border-radius: 16px; }
+  #groupTable h2 { margin: 0 0 12px; font-size: 36px; }
+  #groupTable table { width: 100%; margin-bottom: 24px; border-collapse: collapse; font-size: 26px; font-variant-numeric: tabular-nums; }
+  #groupTable th, #groupTable td { padding: 8px 12px; text-align: right; border-top: 1px solid #334155; }
+  #groupTable th:nth-child(2), #groupTable td:nth-child(2) { text-align: left; }
+  #groupTable tr.advances { background: rgba(34, 197, 94, .2); }
+
+  #rehearsal { position: absolute; right: 16px; bottom: 16px; padding: 4px 12px; background: #b45309; border-radius: 6px; font-size: 18px; }
+
+  /* Setup help, never shown for a caster's token / 設定の案内（キャスター用トークンでは表示されません） */
+  #setup { position: absolute; inset: 40px; overflow: auto; padding: 24px; background: #111827; font: 20px/1.6 monospace; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+  <!-- data-scenes: the caster's scenes in which a part is shown / このパーツを表示するシーン
+       scoreboard, gameResult, matchupFinal, groupTable, bracket -->
+  <div id="scoreboard" data-scenes="scoreboard gameResult matchupFinal" hidden>
+    <div class="team a"><div class="name"></div><div class="metrics"></div></div>
+    <div class="center"><div id="score"></div><div id="info"></div><div id="context"></div></div>
+    <div class="team b"><div class="name"></div><div class="metrics"></div></div>
+  </div>
+  <div id="groupTable" data-scenes="groupTable" hidden></div>
+  <div id="rehearsal" hidden>REHEARSAL</div>
+  <div id="setup" hidden></div>
+
+<script>
+// ---- Settings / 設定 ----
+const ORIGIN = '__ORIGIN__';
+const EVENT_ID = '__EVENT_ID__';
+const TOKEN = '__TOKEN__';
+// '' = follow the caster. With an API key, set a matchup id (open this page once to see the list).
+// '' ならキャスターの選択に連動。APIキーの場合は対戦IDを指定（一度開くと一覧が表示されます）。
+const MATCHUP = '';
+// 'ja', 'en', or '' = the caster's language / '' ならキャスターの言語設定
+const LANG = '';
+
+// ---- Drawing: change this part freely / 描画（自由に変更できます） ----
+const $ = (selector) => document.querySelector(selector);
+
+function el(tag, text, className) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (className) e.className = className;
+  return e;
+}
+
+/** data: OverlayData. Called on every update. */
+function render(data) {
+  const m = data.matchup;
+  const scene = data.caster ? data.caster.scene : 'scoreboard';
+  const visible = data.caster ? data.caster.visible : true;
+  for (const part of document.querySelectorAll('[data-scenes]')) {
+    part.hidden = !visible || !part.dataset.scenes.split(' ').includes(scene);
+  }
+
+  if (m) renderMatchup(data);
+  else $('#scoreboard').hidden = true;
+  $('#rehearsal').hidden = !data.event.rehearsal;
+
+  $('#groupTable').replaceChildren(...data.groups.flatMap((g) => {
+    const table = el('table');
+    const head = el('tr');
+    head.append(...['#', '', 'W', 'L', ...(g.rows[0]?.totals ?? []).map((x) => x.label)].map((t) => el('th', t)));
+    table.append(head);
+    for (const r of g.rows) {
+      const tr = el('tr', undefined, r.advances ? 'advances' : '');
+      tr.append(...[r.rank ?? '', r.name, r.wins, r.losses, ...r.totals.map(format)].map((t) => el('td', t)));
+      table.append(tr);
+    }
+    return [el('h2', g.label), table];
+  }));
+
+  const needsMatchup = !data.caster && !m;
+  $('#setup').hidden = !needsMatchup;
+  if (needsMatchup) {
+    $('#setup').textContent = ['Set MATCHUP in this file / このファイルの MATCHUP に対戦IDを設定してください', '',
+      ...data.matchups.map((x) => `${x.id}   ${x.context}: ${x.a.name || '?'} vs ${x.b.name || '?'}`)].join('\n');
+  }
+}
+
+/** Also called on every frame while a stopwatch runs. */
+function renderMatchup({ matchup: m, lang }) {
+  for (const side of ['a', 'b']) {
+    const team = m[side];
+    const box = $('.team.' + side);
+    box.style.setProperty('--team', team.color || '#666');
+    box.querySelector('.name').textContent = team.name || (lang === 'ja' ? '未定' : 'TBD');
+    box.querySelector('.metrics').replaceChildren(...team.metrics.map((x) => el('span', `${x.label} ${format(x)}`, 'metric')));
+  }
+  $('#score').textContent = `${m.a.score} – ${m.b.score}`;
+  $('#info').textContent = lang === 'ja'
+    ? `第${m.current.game}セット・第${m.current.half}試合`
+    : `Set ${m.current.game} · ${m.current.half === 1 ? '1st' : '2nd'} half`;
+  $('#context').textContent = m.context;
+}
+
+/** A metric as text; running stopwatches count on from the moment the data arrived. */
+function format(metric) {
+  // `value` already contains the penalty / value はペナルティ込みの値
+  if (metric.kind !== 'time') return metric.value + (metric.penalty ? ` (${metric.penalty})` : '');
+  const ms = Math.min(metric.max, metric.value + (metric.ticking ? performance.now() - receivedAt : 0));
+  const pad = (n) => String(Math.floor(n)).padStart(2, '0');
+  return `${Math.floor(ms / 60000)}:${pad((ms % 60000) / 1000)}.${pad((ms % 1000) / 10)}`;
+}
+
+// ---- Connection: no need to change / 接続（変更不要） ----
+let latest = null;
+let receivedAt = 0;
+
+function frame() {
+  const m = latest?.matchup;
+  if (m && [...m.a.metrics, ...m.b.metrics].some((x) => x.ticking)) renderMatchup(latest);
+  requestAnimationFrame(frame);
+}
+
+function connect() {
+  const ws = new WebSocket(`${ORIGIN.replace(/^http/, 'ws')}/api/e/${EVENT_ID}/ws`);
+  const ping = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send('{"type":"ping"}'), 25000);
+  ws.onopen = () => ws.send(JSON.stringify({
+    type: 'auth', token: TOKEN, view: 'overlay', ...(MATCHUP && { matchup: MATCHUP }), ...(LANG && { lang: LANG }),
+  }));
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'error') console.error('dbd-tally-obs:', msg.error, msg.message ?? '');
+    if (msg.type !== 'overlay') return;
+    latest = msg;
+    receivedAt = performance.now();
+    render(latest);
+  };
+  ws.onclose = (e) => {
+    clearInterval(ping);
+    // The token was revoked or replaced, or the event is gone: clear the screen and stop.
+    // トークンが無効になったか、イベントが終了・削除された場合は、表示を消して停止します。
+    if ([4001, 4010, 4011].includes(e.code)) {
+      latest = null;
+      document.body.replaceChildren();
+    } else setTimeout(connect, 3000);
+  };
+}
+
+requestAnimationFrame(frame);
+connect();
+</script>
+</body>
+</html>

@@ -4,10 +4,11 @@ import {
   creditedSide,
   currentGameHalf,
   defaultLayout,
+  focusGroupIds,
+  focusStageId,
   formatPenalty,
   gameKillerName,
   gameMapName,
-  groupsOfStage,
   groupStandings,
   HOOK_METRIC_ID,
   hookPenalty,
@@ -310,15 +311,6 @@ function MatchupFinal(props: SceneProps) {
 
 // ---------------- Group table ----------------
 
-function focusGroupIds(state: TournamentState, cs: CasterState): string[] {
-  const f = cs.focusId;
-  if (f && state.groups[f]) return [f];
-  if (f && state.stages[f]) return groupsOfStage(state, f).map((g) => g.id);
-  const m = cs.matchupId ? state.matchups[cs.matchupId] : undefined;
-  if (m?.groupId && state.groups[m.groupId]) return [m.groupId];
-  return [];
-}
-
 function GroupTable({ state, cs }: SceneProps) {
   const lang = cs.lang;
   const ids = focusGroupIds(state, cs).slice(0, 4);
@@ -372,14 +364,6 @@ function GroupTable({ state, cs }: SceneProps) {
 }
 
 // ---------------- Bracket ----------------
-
-function focusStageId(state: TournamentState, cs: CasterState): string | null {
-  const f = cs.focusId;
-  if (f && state.stages[f]) return f;
-  if (f && state.groups[f]) return state.groups[f]!.stageId;
-  const m = cs.matchupId ? state.matchups[cs.matchupId] : undefined;
-  return m?.stageId ?? null;
-}
 
 function BracketScene({ state, cs }: SceneProps) {
   const lang = cs.lang;
