@@ -6,7 +6,7 @@ Tournament tally & stream-overlay tool for Dead by Daylight events (1v4 and 1v1)
 - **Killer and map pools (optional):** the organizer ticks the killers and maps in play, and clicks which maps each killer may be played on. Staff pick both per set from dropdowns. In the input console, picks that are already set are locked behind **Change**, which saves killer and map together as one undoable step.
 - **Hook stage penalties (optional, 1v4):** the organizer turns them on and sets the unit (0.5 by default). Input staff set a penalty per side in each half, behind a **Change** button so it is never hit while counting.
 - **Hook stats check (1v4):** each survivor hooked at least once is one fresh hook and gives 1–3 hook stages, so a half needs ceil(hook stages / 3) ≤ fresh hooks ≤ hook stages (penalties not counted). Counting and undo are never refused, so either button order works on a fresh hook. A half whose numbers don't add up shows an amber warning, and **Check hook stats** checks a set on demand. Locking such a half, or declaring the set winner, asks for a confirm, and the server refuses an unconfirmed set winner (`inconsistent_stats`). Organizers whose rules give hook stages for a mori, bleed-out or disconnect turn the check off in event settings; then only more fresh hooks than hook stages is caught.
-- **Roles via secret links:** organizer, operator, inputter, caster, and read-only API keys.
+- **Accounts and roles:** admins, organizers and staff log in with Discord. Organizers give each staff member a role (operator, inputter, caster), for the whole organization or per event. Staff can also work without an account through secret role links; overlays and read-only API keys always use them.
 - **Matchup results in the input console:** whoever runs a matchup claims it, then enters stats, compares both teams side by side per set, and declares the set and matchup winners there. Matchups and Bracket cover who plays whom and show results read-only, with a link to the console. Group ranks and advancers are declared in Stage results.
 - **Locked and collapsible halves:** each half in the input console can be locked once it's final. The server then refuses changes to its stats, killer side and penalties until someone who can edit the matchup unlocks it, after a confirm. Once both halves are locked, the set's killer and map are locked too. After a set winner is declared, the console offers to lock both halves but never locks them on its own. Undo and redo still work on a locked half, after a confirm. Locked halves start collapsed to a one-line summary, and collapse state is kept per browser.
 - **Append-only event log:** live +/- counters, chase stopwatches and undo/redo. Every change is kept in the history.
@@ -19,31 +19,62 @@ Tournament tally & stream-overlay tool for Dead by Daylight events (1v4 and 1v1)
 packages/core   shared TS: domain types, zod event schemas, reducer/Projector, permissions,
                 delay engine, selectors, bracket generators, HTTP/WS contract (src/api.ts)
 apps/worker     Cloudflare Worker (Hono) + EventRoom Durable Object (SQLite log) + D1 registry
-apps/web        React + Vite SPA: admin, organizer, operator, input console, caster control, OBS overlay
+apps/web        React + Vite SPA: admin, organizations, organizer, operator, input console, caster control, OBS overlay
 ```
 
 ## Develop
 
 ```sh
 npm install
-cp apps/worker/.dev.vars.example apps/worker/.dev.vars   # ADMIN_KEY for local dev
+cp apps/worker/.dev.vars.example apps/worker/.dev.vars   # Discord app + your Discord user id
 npm run dev        # Vite + Cloudflare plugin: SPA and API on one local Worker
 npm test           # core + worker tests
 npm run typecheck
 npm run sync:vocab # refresh killer/map names from shenapse/dbd-assets, then commit packages/core/src/vocab.json
 ```
 
-Open `/admin` and enter the `ADMIN_KEY` (`dev-admin-key` locally) to create an event. The D1 registry table creates itself on first use, so local dev needs no migration step. Creating an event gives you the organizer link. From the organizer page you create the other links: operator, inputter, caster (each caster link also gets an OBS overlay URL), and API.
+Fill in `.dev.vars` first (see [Login setup](#login-setup)), then open `/admin` and log in. The D1 registry tables create themselves on first use, so local dev needs no migration step.
 
-Lost the organizer link? In `/admin` → Events, **Organizer link** creates a new extra organizer link for that event (links are stored only as hashes, so existing ones can't be shown again). Existing links keep working. The new one is shown once, and the organizer sees it in Links as "Organizer (admin)" and can revoke it there.
+`NO_CF=1 npm run dev` runs Vite alone and proxies `/api` to a separately started `npm -w @dto/worker run dev` (wrangler on :8787). For logins to work in this mode, set `PUBLIC_ORIGIN=http://localhost:5173` in `.dev.vars`.
 
-`NO_CF=1 npm run dev` runs Vite alone and proxies `/api` to a separately started `npm -w @dto/worker run dev` (wrangler on :8787).
+## Accounts, organizations and staff
+
+- **Login** is Discord OAuth2 with the `identify` scope only (id, name, avatar; no email, servers or messages). Sessions last 30 days and are extended while in use.
+- **Admins** are the Discord user ids in `ADMIN_DISCORD_IDS`. They create organizations, manage all events in `/admin`, and can open any organization or event as an organizer; in an event's history they show as "name (admin)".
+- **Organizations** own events. An admin creates one and sends its organizer the invite URL (one use, 7 days). Organizers create and import events, and manage members. All organizers of an organization have the same rights, and it always keeps at least one.
+- **Members** join through invite URLs that an organizer creates with a role, a number of uses and an expiry; invites can be withdrawn. An existing member who opens one keeps their role.
+- **Roles:** each member has a default role for all events of the organization: operator, inputter, caster, or *no access*. In an event → **Staff & links**, an organizer can set another role for that event only. Changes apply at once: open pages reconnect with the new role, and claims and overlay URLs the person may no longer have end.
+- **Role links** (operator, inputter, caster, API) work as before, next to logins, for staff without an account. A page opened through a link always acts as that link, also in a logged-in browser. Organizer links no longer exist in an organization's events.
+- **OBS** can't log in. A logged-in caster creates an overlay URL on the caster page. It is read-only, shown once, and replaced when a new one is created.
+
+### Events from before accounts existed
+
+They have no organization and keep running on their organizer link. To move one:
+
+- the organizer opens the organizer link, logs in, and picks the organization in the banner; or
+- an admin assigns it in `/admin` → Events → Organization.
+
+Moving can't be undone. It ends all organizer links of the event and its rehearsal copies; all other links keep working.
+
+### Login setup
+
+1. Create an application at <https://discord.com/developers/applications>.
+2. Under OAuth2, add the redirect URIs `https://<host>/api/auth/discord/callback` and, for local dev, `http://localhost:5173/api/auth/discord/callback`.
+3. Set these three values, in `apps/worker/.dev.vars` locally and as Worker secrets in production:
+
+| Name | Value |
+|---|---|
+| `DISCORD_CLIENT_ID` | The application's client id |
+| `DISCORD_CLIENT_SECRET` | The application's client secret |
+| `ADMIN_DISCORD_IDS` | Discord user ids of the admins, comma separated (Discord: Developer Mode → right-click yourself → Copy User ID) |
+
+Without the first two nobody can log in; without the third there is no admin.
 
 ## Rehearsal, export and import
 
-- **Rehearsal copy** (organizer → Settings): copies the event's structure (teams, stages, groups, matchups, settings) into a new sandbox event without any results. It can optionally recreate all staff/caster/API links with fresh tokens. Sandbox events show a REHEARSAL banner (a small tag on overlays) and are deleted automatically after their TTL (default 72 h, hourly cron).
+- **Rehearsal copy** (organizer → Settings): copies the event's structure (teams, stages, groups, matchups, settings) into a new sandbox event without any results. It can optionally recreate all staff/caster/API links with fresh tokens. The copy belongs to the same organization, and staff have the same roles in it. Sandbox events show a REHEARSAL banner (a small tag on overlays) and are deleted automatically after their TTL (default 72 h, hourly cron).
 - **Export** (organizer → Settings): downloads the full event log as JSON.
-- **Import** (`/admin`): creates a new event from an export, replaying the log exactly. Imported links start revoked; reissue them in Links to get working URLs.
+- **Import** (organization page, organizers): creates a new event from an export, replaying the log exactly. Imported links start revoked; reissue them in Staff & links to get working URLs (organizer links can't be reissued).
 
 ## Deleting events
 
@@ -87,8 +118,8 @@ Optional. Participant texts can be sent to one Discord channel through a channel
 
 ## Rate limits
 
-- **Admin endpoints**: limited per IP.
-- **Failed logins**: failed bearer-auth requests on `/api/e/*` are counted per IP; past the limit, only further *failing* requests get 429. Valid tokens are never refused, since venues often share one IP.
+- **Admin endpoints** and **login callbacks**: limited per IP.
+- **Failed authentication**: unauthenticated requests on `/api/e/*` are counted per IP; past the limit, only further *failing* requests get 429. Valid tokens are never refused, since venues often share one IP.
 - **Writes**: each link has a token bucket (burst 50, 10/s); normal tapping never hits it.
 - **Live connections**: a socket that floods messages is closed with code 4008.
 
@@ -128,8 +159,8 @@ npm run deploy              # build, strip local .dev.vars, deploy the Worker + 
 - **Deploy config:** `npm run deploy` deploys `apps/web/dist/dbd_tally_obs/wrangler.json`, the Worker config the Vite plugin generates. Don't run a bare `wrangler deploy` in `apps/web`: its default redirect points at an assets-only config, which would deploy a site with no API.
 - **First-time setup on a new account:**
   - Create the D1 database (`cf d1 create --name dbd-tally-obs-registry`) and put its id in `apps/worker/wrangler.jsonc`.
-  - Set the admin key: `npx wrangler secret put ADMIN_KEY --config apps/web/dist/dbd_tally_obs/wrangler.json`.
+  - Set the three [login secrets](#login-setup): `npx wrangler secret put <name> --config apps/web/dist/dbd_tally_obs/wrangler.json`.
   - Keep the `ratelimits` `namespace_id` values unique within the account.
-- **Registry schema:** the Worker creates and upgrades it on first use. `migrations/0001_registry.sql` is the same schema, if you prefer to apply it explicitly.
+- **Registry schema:** the Worker creates and upgrades it on first use. `migrations/*.sql` is the same schema, if you prefer to apply it explicitly.
 - **CI/CD:** `.github/workflows/ci.yml` runs typecheck and tests on every push and PR. `main` is the integration branch and doesn't deploy. Pushes to `release` (or a manual run on `release`) deploy with `npm run deploy` and smoke-check the live site. To ship, open a PR from `main` into `release` and merge it once `test` passes. Both branches take changes only through PRs, and the `production` environment accepts deploys from `release` only. The deploy needs the repo secret `CLOUDFLARE_API_TOKEN`, a Cloudflare API token from the "Edit Cloudflare Workers" template plus D1 Edit, and the repo variable `CLOUDFLARE_ACCOUNT_ID`. Deploys run one at a time and are never cancelled midway.
 - **`cf` CLI:** `cf` 0.15 manages D1 and other resources here, but can't deploy this Vite project; `cf` 1.x with a typed `cloudflare.config.ts` could replace wrangler later.
