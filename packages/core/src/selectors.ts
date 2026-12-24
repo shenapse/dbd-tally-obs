@@ -298,3 +298,24 @@ export function retargetedMatchups(before: TournamentState, after: TournamentSta
     });
   });
 }
+
+/** What a table or bracket scene is about: an explicit stage or group, else those of the matchup. */
+export interface SceneFocus {
+  matchupId: string | null;
+  focusId: string | null;
+}
+
+export function focusGroupIds(state: TournamentState, { matchupId, focusId: f }: SceneFocus): string[] {
+  if (f && state.groups[f]) return [f];
+  if (f && state.stages[f]) return groupsOfStage(state, f).map((g) => g.id);
+  const m = matchupId ? state.matchups[matchupId] : undefined;
+  if (m?.groupId && state.groups[m.groupId]) return [m.groupId];
+  return [];
+}
+
+export function focusStageId(state: TournamentState, { matchupId, focusId: f }: SceneFocus): string | null {
+  if (f && state.stages[f]) return f;
+  if (f && state.groups[f]) return state.groups[f]!.stageId;
+  const m = matchupId ? state.matchups[matchupId] : undefined;
+  return m?.stageId ?? null;
+}

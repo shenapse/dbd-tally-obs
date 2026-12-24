@@ -5,7 +5,8 @@
 //     the URL fragment (#t=...) so they never reach server logs.
 //   - the login session cookie (see accounts.ts), when there is no Authorization header.
 // WebSocket clients authenticate with their first message: {type:'auth', token}, or {type:'auth'}
-// on a socket opened with ?session=1 (login session).
+// on a socket opened with ?session=1 (login session). With view:'overlay' (and optional lang, matchup,
+// focus) the socket gets {type:'overlay'} messages instead of the log.
 //
 // Admin (login session of an admin; see accounts.ts):
 //   GET  /api/admin/events               → { events: RegistryEntry[] }   (deleted ones included)
@@ -30,10 +31,11 @@
 //   POST   /api/e/:id/links              CreateLinkRequest → CreateLinkResponse (organizer)
 //   POST   /api/e/:id/links/:linkId/revoke   → { link: LinkInfo }           (organizer)
 //   POST   /api/e/:id/links/:linkId/reissue  → CreateLinkResponse           (organizer)
+//   GET    /api/e/:id/overlay[?lang&matchup&focus&delay]  → OverlayData     ready-to-show data for custom overlays
 //   GET    /api/e/:id/caster             → CasterResponse                       (caster)
 //   PATCH  /api/e/:id/caster             CasterPatchRequest → CasterResponse    (caster) 409 confirm_required
 //   POST   /api/e/:id/caster/step        CasterStepRequest → CasterResponse     (caster) 409 confirm_required
-//   POST   /api/e/:id/caster/overlay-token  → { token }                       (logged-in caster) read-only OBS token
+//   POST   /api/e/:id/caster/overlay-token  → { token }                       (caster) read-only OBS token; replaces the last one
 //   GET    /api/e/:id/ws                 WebSocket upgrade
 //   GET    /api/e/:id/actors             → ActorsResponse                       (staff)  link id → label/role for history
 //   GET    /api/e/:id/export             → ExportFile                           (organizer)
@@ -65,6 +67,7 @@ import { z } from 'zod';
 import type { CasterState } from './delay';
 import { PrivateTeamInfoSchema, type DiscordStatus } from './discord';
 import { EventInputSchema, I18nTextSchema, IdSchema, TextFormatListSchema, type EventInput, type LogEntry } from './schema';
+import type { OverlayData, OverlaySelection } from './overlayData';
 import type { I18nText, Mode, Role, TournamentState } from './types';
 
 export interface ApiError {
@@ -257,11 +260,15 @@ export interface CasterStepRequest {
 }
 
 // ---- WebSocket ----
-export type WsClientMessage = { type: 'auth'; /** Absent on a login-session socket. */ token?: string; after?: number } | { type: 'ping' };
+export type WsClientMessage =
+  | { type: 'auth'; /** Absent on a login-session socket. */ token?: string; after?: number }
+  | ({ type: 'auth'; token?: string; view: 'overlay' } & OverlaySelection)
+  | { type: 'ping' };
 
 export type WsServerMessage =
   | { type: 'welcome'; me: MeResponse; serverNow: number }
   | ({ type: 'log' } & LogResponse)
+  | ({ type: 'overlay' } & OverlayData)
   | { type: 'claims'; claims: ClaimInfo[] }
   | ({ type: 'caster' } & CasterResponse)
   | ({ type: 'private' } & PrivateInfo)
