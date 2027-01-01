@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { freshHooksRange, hookStatsIssue, Projector, validateAgainstState, type EventInput, type MetricDef } from '../src';
+import { Projector, validateAgainstState, type EventInput, type MetricDef } from '../src';
 import { LogBuilder, basicSetup, fslot, matchup, ref, stage, team, tslot } from './helpers';
 
 const chase: MetricDef = { id: 'chase2', label: { primary: 'C' }, kind: 'time', side: 'survivor', min: 0, max: 60_000 };
@@ -137,36 +137,6 @@ describe('validateAgainstState', () => {
       type: 'game.declareWinner',
       payload: { matchupId: 'm1', game: 0, winner, ...(confirmInconsistent ? { confirmInconsistent } : {}) },
     });
-    const on = { mode: '1v4', hookStatsCheck: true } as const;
-    const off = { mode: '1v4', hookStatsCheck: false } as const;
-
-    it('allows ceil(stages / 3) to min(stages, 4) fresh hooks', () => {
-      const table: [number, number, number][] = [
-        [0, 0, 0],
-        [1, 1, 1],
-        [3, 1, 3],
-        [4, 2, 4],
-        [6, 2, 4],
-        [7, 3, 4],
-        [9, 3, 4],
-        [10, 4, 4],
-        [12, 4, 4],
-      ];
-      for (const [stages, min, max] of table) expect(freshHooksRange(on, stages), `${stages}`).toEqual({ min, max });
-      // With the check off (stages without a hook allowed), only "every fresh hook is a stage" is left.
-      expect(freshHooksRange(off, 12)).toEqual({ min: 0, max: 4 });
-      expect(freshHooksRange(off, 2)).toEqual({ min: 0, max: 2 });
-    });
-
-    it('hookStatsIssue: raw values only, 1v4 only', () => {
-      expect(hookStatsIssue(on, { values: {} })).toBeNull();
-      expect(hookStatsIssue(on, { values: { hookStages: 5, freshHooks: 1 } })).toEqual({ hookStages: 5, freshHooks: 1, minFresh: 2, maxFresh: 4 });
-      expect(hookStatsIssue(on, { values: { hookStages: 1, freshHooks: 2 } })).toEqual({ hookStages: 1, freshHooks: 2, minFresh: 1, maxFresh: 1 });
-      expect(hookStatsIssue(off, { values: { hookStages: 5, freshHooks: 1 } })).toBeNull();
-      expect(hookStatsIssue(off, { values: { hookStages: 1, freshHooks: 2 } })).not.toBeNull();
-      expect(hookStatsIssue({ mode: '1v1', hookStatsCheck: true }, { values: { hookStages: 5 } })).toBeNull();
-    });
-
     it('presses and undo are never checked, in either order', () => {
       const inc = (metric: string, delta = 1): EventInput => ({ type: 'metric.inc', payload: { ref: r, metric, delta } });
       expect(v(inc('hookStages'))).toBeNull();
@@ -202,6 +172,60 @@ describe('validateAgainstState', () => {
       expect(v(declare('a'), [offCfg, ...setStats(6, 1)])).toBeNull();
       expect(v(declare('a'), [offCfg, ...setStats(1, 2)])).toBe('inconsistent_stats');
     });
+  });
+
+  it('config.set: an optional metric that is turned on cannot share its id with a custom metric', () => {
+    const custom: MetricDef = { ...chase, id: 'escapes' };
+    const set = (payload: Extract<EventInput, { type: 'config.set' }>['payload']): EventInput => ({ type: 'config.set', payload });
+    const on = { deathHooks: false, escapes: true };
+    expect(v(set({ customMetrics: [custom] }))).toBeNull();
+    expect(v(set({ customMetrics: [custom], optionalMetrics: on }))).toBe('duplicate_metric');
+    expect(v(set({ optionalMetrics: on }), [set({ customMetrics: [custom] })])).toBe('duplicate_metric');
+    expect(v(set({ customMetrics: [custom] }), [set({ optionalMetrics: on })])).toBe('duplicate_metric');
+    expect(v(set({ optionalMetrics: { deathHooks: true, escapes: false } }), [set({ customMetrics: [custom] })])).toBeNull();
+    expect(v(set({ mode: '1v1', optionalMetrics: on, customMetrics: [custom] }))).toBeNull();
+  });
+
+  describe('game.declareWinner against the winner rule', () => {
+    const put = (half: 0 | 1, metric: string, value: number): EventInput => ({ type: 'metric.set', payload: { ref: ref('m1', 0, half), metric, value } });
+    const rule: EventInput = { type: 'config.set', payload: { winnerRule: { order: ['gens', 'hookStages'] } } };
+    // Half 0: a is killer with 3 stages; half 1: b is killer with 2 stages. Team a wins by rule.
+    const played: EventInput[] = [
+      { type: 'half.setKiller', payload: { ref: r, killer: 'a' } },
+      ...[put(0, 'hookStages', 3), put(0, 'freshHooks', 1), put(1, 'hookStages', 2), put(1, 'freshHooks', 1)],
+    ];
+    const declare = (winner: 'a' | 'b' | 'draw' | null, flags: { confirmInconsistent?: true; confirmRuleMismatch?: true } = {}): EventInput => ({
+      type: 'game.declareWinner',
+      payload: { matchupId: 'm1', game: 0, winner, ...flags },
+    });
+
+    it('winner_rule_mismatch unless it agrees, is confirmed or clears the winner', () => {
+      expect(v(declare('b'), played)).toBeNull(); // no rule
+      expect(v(declare('a'), [rule, ...played])).toBeNull();
+      expect(v(declare('b'), [rule, ...played])).toBe('winner_rule_mismatch');
+      expect(v(declare('draw'), [rule, ...played])).toBe('winner_rule_mismatch');
+      expect(v(declare('b', { confirmRuleMismatch: true }), [rule, ...played])).toBeNull();
+      expect(v(declare(null), [rule, ...played])).toBeNull();
+      expect(v(declare('b'), [rule])).toBeNull(); // nothing entered: a forfeit
+    });
+
+    it('each problem needs its own confirm', () => {
+      const both = [rule, ...played, put(0, 'freshHooks', 4)];
+      expect(v(declare('b'), both)).toBe('inconsistent_stats');
+      expect(v(declare('b', { confirmInconsistent: true }), both)).toBe('winner_rule_mismatch');
+      expect(v(declare('b', { confirmRuleMismatch: true }), both)).toBe('inconsistent_stats');
+      expect(v(declare('b', { confirmInconsistent: true, confirmRuleMismatch: true }), both)).toBeNull();
+    });
+  });
+
+  it('game.declareWinner checks the unpowered rule only for halves with stats', () => {
+    const cfg: EventInput = { type: 'config.set', payload: { unpoweredFullHooksCheck: true } };
+    const declare: EventInput = { type: 'game.declareWinner', payload: { matchupId: 'm1', game: 0, winner: 'a' } };
+    expect(v(declare, [cfg])).toBeNull();
+    const gens = (value: number): EventInput => ({ type: 'metric.set', payload: { ref: r, metric: 'gens', value } });
+    expect(v(declare, [cfg, gens(4)])).toBe('inconsistent_stats');
+    expect(v(declare, [cfg, gens(5)])).toBeNull();
+    expect(v(declare, [gens(4)])).toBeNull();
   });
 
   it('matchup.declareWinner: unknown_matchup', () => {

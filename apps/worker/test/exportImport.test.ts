@@ -1,6 +1,6 @@
 import { SELF } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { EXPORT_FORMAT, type ExportFile } from '@dto/core';
+import { EXPORT_FORMAT, type EventInput, type ExportFile } from '@dto/core';
 import { M, addMember, authHeaders, importFile, createOrg, ORIGIN, client, createEvent, createLink, inc, ref, req, setupMatchup, type Auth } from './helpers';
 
 async function richSource() {
@@ -111,6 +111,55 @@ describe('import', () => {
     expect(r.status).toBe(201);
     const snap = (await client(r.body.eventId, r.body.organizer.token).get('/snapshot')).body;
     expect(snap.state.matchups[M].games[0].declaredWinner).toBe('a');
+  });
+
+  it('imports a set winner that goes against the winner rule without a confirm', async () => {
+    const src = await richSource();
+    const at = (half: 0 | 1, value: number) => ({ type: 'metric.set', payload: { ref: { ...ref(), half }, metric: 'gens', value } }) as const;
+    const r0 = await src.org.append(
+      { type: 'config.set', payload: { hookStatsCheck: false, winnerRule: { order: ['gens'] } } },
+      ...[at(0, 1), at(1, 4)],
+      { type: 'game.declareWinner', payload: { matchupId: M, game: 0, winner: 'b', confirmRuleMismatch: true } },
+    );
+    expect(r0.status).toBe(200);
+    const { body: file } = await exportOf(src.eventId, src.organizer.token);
+    const entries = structuredClone(file.entries);
+    const last = entries.at(-1)!;
+    if (last.type === 'game.declareWinner') delete last.payload.confirmRuleMismatch;
+    const r = await importFile({ file: { ...file, entries } });
+    expect(r.status).toBe(201);
+    const snap = (await client(r.body.eventId, r.body.organizer.token).get('/snapshot')).body;
+    expect(snap.state.matchups[M].games[0].declaredWinner).toBe('b');
+  });
+
+  it('keeps stage rules, and imports old logs that moved a group with matchups', async () => {
+    const src = await richSource();
+    const state = (await src.org.get('/snapshot')).body.state;
+    const stageId = state.matchups[M].stageId;
+    const rules = { optionalMetrics: { escapes: true }, hookStatsCheck: false, winnerRule: { order: ['gens', 'escapes'] } };
+    const group = (to: string): EventInput => ({ type: 'group.upsert', payload: { id: 'gx', stageId: to, label: { primary: 'G' }, order: 0, teamIds: [] } });
+    const { id: _, ...stage } = state.stages[stageId];
+    const r0 = await src.org.append(
+      { type: 'stage.setRules', payload: { stageId, rules } },
+      inc(1, 'escapes'),
+      { type: 'stage.upsert', payload: { ...stage, id: 'sx' } },
+      group(stageId),
+      { type: 'matchup.upsert', payload: { id: 'mx', stageId, groupId: 'gx', bestOf: 1, slotA: { kind: 'team', teamId: null }, slotB: { kind: 'team', teamId: null } } },
+      group(stageId),
+    );
+    expect(r0.status).toBe(200);
+    const moved = await src.org.append(group('sx'));
+    expect([moved.status, moved.body.error]).toEqual([422, 'group_has_matchups']);
+    const { body: file } = await exportOf(src.eventId, src.organizer.token);
+    const entries = structuredClone(file.entries);
+    const last = entries.at(-1)!;
+    if (last.type === 'group.upsert') last.payload.stageId = 'sx';
+    const r = await importFile({ file: { ...file, entries } });
+    expect(r.status).toBe(201);
+    const copy = (await client(r.body.eventId, r.body.organizer.token).get('/snapshot')).body.state;
+    expect(copy.stages[stageId].rules).toEqual(rules);
+    expect(copy.matchups[M].games[0].halves[0].values.escapes).toBe(1);
+    expect(copy.groups.gx.stageId).toBe('sx');
   });
 
   it('imports as a sandbox that expires', async () => {

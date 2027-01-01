@@ -46,6 +46,13 @@ html.overlay-mode, html.overlay-mode body, html.overlay-mode #root { background:
 .sb-metric.penalized .sb-metric-label { opacity: 1; line-height: 1.2; }
 .sb-metric .ov-penalty { display: block; font-size: 16px; }
 .ov-table td .ov-penalty { display: block; line-height: 1.2; }
+.sb-dense { gap: 8px; }
+.sb-dense .sb-metric { padding-inline: 10px; gap: 7px; }
+/* Smaller text, same chip height as the other team's. */
+.sb-dense .sb-metric:not(.penalized) { padding-block: 9px; }
+.sb-dense .sb-metric-label { font-size: 16px; white-space: nowrap; }
+.sb-dense .sb-metric-value { font-size: 30px; }
+.sb-dense .sb-metric-max { font-size: 16px; }
 .sb-center { background: var(--ov-primary); color: var(--ov-on-primary); display: flex; flex-direction: column; align-items: center; padding: 10px 0 14px; min-height: 170px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); border-radius: 0 0 14px 14px; }
 .sb-bottom .sb-center { border-radius: 14px 14px 0 0; }
 .sb-logo { max-height: 44px; max-width: 200px; object-fit: contain; margin-bottom: 4px; }
@@ -86,6 +93,14 @@ html.overlay-mode, html.overlay-mode body, html.overlay-mode #root { background:
 .gt-3, .gt-4 { grid-template-columns: 1fr 1fr; min-width: 1760px; font-size: 0.8em; }
 .gt .ov-panel-title { font-size: 38px; margin-bottom: 12px; }
 .gt-3 .ov-table, .gt-4 .ov-table { font-size: 24px; }
+/* 4–5 built-in metrics per table. */
+.ov-dense { min-width: 1400px; }
+.ov-dense .ov-table th { word-break: keep-all; }
+.ov-dense.gt-2 { min-width: 1700px; }
+.ov-dense.gt-3, .ov-dense.gt-4 { min-width: 1760px; }
+.ov-dense.gt .ov-table { font-size: 24px; }
+.ov-dense.gt .ov-table th { font-size: 16px; letter-spacing: 0; }
+.ov-dense.gt .ov-table th, .ov-dense.gt .ov-table td { padding-inline: 9px; }
 
 .br { min-width: 1700px; }
 .br-cols { display: flex; gap: 40px; margin-top: 20px; }

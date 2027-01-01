@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import {
   adjustedValue,
+  configForMatchup,
   creditedSide,
   currentGameHalf,
   defaultLayout,
@@ -9,6 +10,7 @@ import {
   formatPenalty,
   gameKillerName,
   gameMapName,
+  groupMetrics,
   groupStandings,
   HOOK_METRIC_ID,
   hookPenalty,
@@ -110,6 +112,9 @@ export function layoutStyle(l: OverlayLayout): CSSProperties {
   return st;
 }
 
+/** With an optional built-in metric on, rows and tables hold more than they are sized for, so they get a tighter style. */
+const isDense = (defs: MetricDef[], max: number) => defs.length > max && defs.some((d) => d.optional);
+
 // ---------------- Scoreboard ----------------
 
 function Scoreboard(props: SceneProps) {
@@ -121,7 +126,8 @@ function Scoreboard(props: SceneProps) {
   const { game: gi, half: hi } = currentGameHalf(m);
   const g = m.games[gi];
   const half = g?.halves[hi];
-  const metrics = metricsFor(state.config);
+  const config = configForMatchup(state, m);
+  const metrics = metricsFor(config);
   const logo = state.config.theme.logoUrl;
 
   const teamBlock = (side: AB) => {
@@ -133,10 +139,10 @@ function Scoreboard(props: SceneProps) {
           <div className="sb-name">{sideName(state, m, side, lang, tr(lang, 'common.tbd'))}</div>
           {role && <div className={`sb-role sb-role-${role}`}>{tr(lang, role === 'killer' ? 'ov.killer' : 'ov.survivor')}</div>}
         </div>
-        <div className="sb-metrics">
+        <div className={`sb-metrics ${isDense(defs, 2) ? 'sb-dense' : ''}`}>
           {half &&
             defs.map((d) => (
-              <MetricChip key={d.id} def={d} value={adjustedValue(state.config, half, d, viewTs)} penalty={hookPenalty(state.config, half, d)} running={isTimerRunning(half, d.id)} lang={lang} />
+              <MetricChip key={d.id} def={d} value={adjustedValue(config, half, d, viewTs)} penalty={hookPenalty(config, half, d)} running={isTimerRunning(half, d.id)} lang={lang} />
             ))}
         </div>
       </div>
@@ -208,10 +214,11 @@ function GameResult(props: SceneProps) {
   const gi = resultGameIndex(m);
   const g: Game | undefined = m.games[gi];
   if (!g) return <NoMatchup lang={lang} />;
-  const metrics = metricsFor(state.config);
+  const config = configForMatchup(state, m);
+  const metrics = metricsFor(config);
   const rows = ([0, 1] as const).flatMap((hi) => (['a', 'b'] as const).map((side) => ({ hi, side })));
   return (
-    <div className="ov-panel">
+    <div className={`ov-panel ${isDense(metrics, 3) ? 'ov-dense' : ''}`}>
       <PanelLogo state={state} />
       <div className="ov-panel-title">
         {tr(lang, 'ov.game', { n: gi + 1 })}
@@ -247,8 +254,8 @@ function GameResult(props: SceneProps) {
                   <td key={d.id} className="num">
                     {creditedSide(h, d) === side && (
                       <>
-                        {formatMetric(d, adjustedValue(state.config, h, d, viewTs))}
-                        <PenaltyNote penalty={hookPenalty(state.config, h, d)} lang={lang} />
+                        {formatMetric(d, adjustedValue(config, h, d, viewTs))}
+                        <PenaltyNote penalty={hookPenalty(config, h, d)} lang={lang} />
                       </>
                     )}
                   </td>
@@ -315,11 +322,11 @@ function GroupTable({ state, cs }: SceneProps) {
   const lang = cs.lang;
   const ids = focusGroupIds(state, cs).slice(0, 4);
   if (!ids.length) return <NoMatchup lang={lang} />;
-  const metrics = metricsFor(state.config);
+  const groups = ids.map((gid) => ({ gid, metrics: groupMetrics(state, gid) }));
   return (
-    <div className={`ov-panel gt gt-${ids.length}`}>
+    <div className={`ov-panel gt gt-${ids.length} ${groups.some((g) => isDense(g.metrics, 3)) ? 'ov-dense' : ''}`}>
       <PanelLogo state={state} />
-      {ids.map((gid) => {
+      {groups.map(({ gid, metrics }) => {
         const rows = groupStandings(state, gid);
         return (
           <div key={gid} className="gt-group">
@@ -348,7 +355,7 @@ function GroupTable({ state, cs }: SceneProps) {
                     <td className="num">{r.losses}</td>
                     {metrics.map((d) => (
                       <td key={d.id} className="num">
-                        {formatMetric(d, r.totals[d.id] ?? 0)}
+                        {r.totals[d.id] !== undefined && formatMetric(d, r.totals[d.id]!)}
                         {d.id === HOOK_METRIC_ID && <PenaltyNote penalty={r.hookPenalty} lang={lang} />}
                       </td>
                     ))}

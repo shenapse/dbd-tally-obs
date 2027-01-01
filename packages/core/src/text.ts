@@ -9,8 +9,9 @@ import { formatMs, metricsFor } from './metrics';
 import { addPenalties, formatPenalty, hookPenalty, round2, type HookPenalty } from './penalties';
 import { gameKillerName, gameMapName } from './pools';
 import { adjustedValue, creditedSide, matchupContext, resolveSlot, seriesScore, text } from './selectors';
+import { allMetrics, configForMatchup } from './stageRules';
 import { renderItem, renderTemplate, type TemplateVars } from './textTemplate';
-import type { AB, EventConfig, Lang, Matchup, MetricDef, TextFormat, TextFormatLang, TextLevel, TournamentState } from './types';
+import type { AB, Lang, Matchup, MetricDef, TextFormat, TextFormatLang, TextLevel, TournamentState } from './types';
 
 export interface GeneratedText {
   /** Full wording. */
@@ -40,6 +41,8 @@ export interface PlaceholderInfo {
   flag?: boolean;
   /** Set for per-metric placeholders. */
   metric?: MetricDef;
+  /** The metric is off for the event but on in some stage; empty in matchups of the other stages. */
+  stageOnly?: boolean;
   /** Participant texts only (private notes). */
   participantOnly?: boolean;
 }
@@ -91,13 +94,14 @@ const FIXED_PLACEHOLDERS: PlaceholderInfo[] = [
 export const STAT_ITEM_PLACEHOLDERS = ['label', 'value', 'penalty'] as const;
 export const GAME_ITEM_PLACEHOLDERS = ['game', 'killerFirst', 'killerSecond', 'killer', 'map', 'pickedBy', 'gameWinner', 'ifDraw', 'ifNoWinner', 'ifNoKiller'] as const;
 
-/** Every placeholder a template may use, with per-metric ones for the event's metrics (A./B. per game, K./S. per half). */
-export function placeholderCatalog(config: Pick<EventConfig, 'mode' | 'customMetrics'>, audience: TextAudience): PlaceholderInfo[] {
-  const metrics = metricsFor(config);
+/** Every placeholder a template may use, with per-metric ones for the metrics of the event and all its stages (A./B. per game, K./S. per half). */
+export function placeholderCatalog(state: Pick<TournamentState, 'config' | 'stages'>, audience: TextAudience): PlaceholderInfo[] {
+  const eventIds = new Set(metricsFor(state.config).map((m) => m.id));
+  const metrics = allMetrics(state).map((metric) => ({ id: metric.id, extra: { metric, ...(!eventIds.has(metric.id) && { stageOnly: true }) } }));
   return [
     ...FIXED_PLACEHOLDERS.filter((p) => audience === 'participant' || !p.participantOnly),
-    ...metrics.flatMap((m) => [P(`A.${m.id}`, 'game', { metric: m }), P(`B.${m.id}`, 'game', { metric: m })]),
-    ...metrics.flatMap((m) => [P(`K.${m.id}`, 'half', { metric: m }), P(`S.${m.id}`, 'half', { metric: m })]),
+    ...metrics.flatMap((m) => [P(`A.${m.id}`, 'game', m.extra), P(`B.${m.id}`, 'game', m.extra)]),
+    ...metrics.flatMap((m) => [P(`K.${m.id}`, 'half', m.extra), P(`S.${m.id}`, 'half', m.extra)]),
   ];
 }
 
@@ -253,16 +257,17 @@ type Credit = [MetricDef, number, HookPenalty | null];
 
 /** Metrics credited to `side` in the given halves. */
 function credited(state: TournamentState, m: Matchup, side: AB, halves: { game: number; half: 0 | 1 }[], viewTs?: number) {
+  const config = configForMatchup(state, m);
   const out: Credit[] = [];
-  for (const def of metricsFor(state.config)) {
+  for (const def of metricsFor(config)) {
     let sum = 0;
     let any = false;
     let penalty: HookPenalty | null = null;
     for (const { game, half } of halves) {
       const h = m.games[game]?.halves[half];
       if (h && creditedSide(h, def) === side) {
-        sum += adjustedValue(state.config, h, def, viewTs);
-        penalty = addPenalties(penalty, hookPenalty(state.config, h, def));
+        sum += adjustedValue(config, h, def, viewTs);
+        penalty = addPenalties(penalty, hookPenalty(config, h, def));
         any = true;
       }
     }
@@ -311,8 +316,10 @@ export function textVars(
       .map(([d, val, p]) => renderItem(statItem, { label: text(d.label, lang), value: fmtValue(d, val, lang), penalty: p ? formatPenalty(p) : '' }))
       .filter(Boolean)
       .join(statSep);
+  // Also metrics that are off in this matchup's stage, as empty values: [[ ]] parts with them drop out.
+  const metrics = allMetrics(state);
   const single = (cs: Credit[], prefix: string) => {
-    for (const def of metricsFor(state.config)) {
+    for (const def of metrics) {
       const c = cs.find(([d]) => d.id === def.id);
       v[`${prefix}.${def.id}`] = c ? fmtValue(def, c[1], lang) : '';
     }

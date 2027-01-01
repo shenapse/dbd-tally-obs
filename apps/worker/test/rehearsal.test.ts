@@ -21,6 +21,8 @@ async function sourceWithActivity() {
     { type: 'slot.override', payload: { matchupId: M, side: 'b', teamId: 'ta' } },
   );
   expect(r.status).toBe(200);
+  const stageId = (await org.get('/snapshot')).body.state.matchups[M].stageId;
+  expect((await org.append({ type: 'stage.setRules', payload: { stageId, rules: { optionalMetrics: { escapes: true }, winnerRule: null } } })).status).toBe(200);
   return { ...ev, org };
 }
 
@@ -78,6 +80,7 @@ describe('rehearsal', () => {
     expect(state.config.mode).toBe(srcState.config.mode);
     expect(state.teams).toEqual(srcState.teams);
     expect(state.stages).toEqual(srcState.stages);
+    expect(Object.values(state.stages)).toContainEqual(expect.objectContaining({ rules: { optionalMetrics: { escapes: true }, winnerRule: null } }));
     const m = state.matchups[M];
     expect(m.slotA).toEqual(srcState.matchups[M].slotA);
     expect(m.overrides).toEqual({});

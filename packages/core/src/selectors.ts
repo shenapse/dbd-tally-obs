@@ -1,6 +1,7 @@
 import { parseDoubleElimId } from './generators/doubleElim';
-import { metricsFor } from './metrics';
+import { metricsFor, type MetricsConfig } from './metrics';
 import { addPenalties, applyPenalty, HOOK_METRIC_ID, hookPenalty, round2, type HookPenalty } from './penalties';
+import { configForMatchup, configForStage } from './stageRules';
 import type { AB, EventConfig, Game, Half, I18nText, Lang, Matchup, MetricDef, TournamentState } from './types';
 
 /** Pick a language variant, falling back to primary. */
@@ -91,7 +92,7 @@ export interface ComparedMetric {
  * Both teams' metrics in one game, side by side. Sides swap killer between halves, so each team is
  * credited with every metric in exactly one half. Larger is not "better": this names no winner.
  */
-export function compareGame(config: Pick<EventConfig, 'mode' | 'customMetrics' | 'hookPenalty'>, game: Game, viewTs?: number): ComparedMetric[] {
+export function compareGame(config: MetricsConfig & Pick<EventConfig, 'hookPenalty'>, game: Game, viewTs?: number): ComparedMetric[] {
   return metricsFor(config).map((def) => {
     const valueOf = (side: AB): ComparedValue => {
       const half = game.halves.find((h) => creditedSide(h, def) === side);
@@ -115,10 +116,11 @@ export function compareGame(config: Pick<EventConfig, 'mode' | 'customMetrics' |
 
 /** Sum of each metric credited to a side across all games of a matchup, penalties included. */
 export function sideTotals(state: TournamentState, m: Matchup, side: AB, viewTs?: number): Record<string, number> {
+  const config = configForMatchup(state, m);
   const out: Record<string, number> = {};
-  for (const def of metricsFor(state.config)) {
+  for (const def of metricsFor(config)) {
     let sum = 0;
-    for (const g of m.games) for (const h of g.halves) if (creditedSide(h, def) === side) sum += adjustedValue(state.config, h, def, viewTs);
+    for (const g of m.games) for (const h of g.halves) if (creditedSide(h, def) === side) sum += adjustedValue(config, h, def, viewTs);
     out[def.id] = def.id === HOOK_METRIC_ID ? round2(sum) : sum;
   }
   return out;
@@ -126,8 +128,9 @@ export function sideTotals(state: TournamentState, m: Matchup, side: AB, viewTs?
 
 /** Penalties contained in a side's hook stage total of a matchup, or null if there are none. */
 export function sideHookPenalty(state: TournamentState, m: Matchup, side: AB): HookPenalty | null {
+  const config = configForMatchup(state, m);
   let out: HookPenalty | null = null;
-  for (const g of m.games) for (const h of g.halves) if (h.killer === side) out = addPenalties(out, hookPenalty(state.config, h, { id: HOOK_METRIC_ID }));
+  for (const g of m.games) for (const h of g.halves) if (h.killer === side) out = addPenalties(out, hookPenalty(config, h, { id: HOOK_METRIC_ID }));
   return out;
 }
 
@@ -170,6 +173,10 @@ export interface StandingRow {
   played: number;
   wins: number;
   losses: number;
+  /**
+   * By metric id, for the metrics of {@link groupMetrics}. A missing one is off in the stages of all the
+   * team's matchups: show it blank, not as 0.
+   */
   totals: Record<string, number>;
   /** Penalties contained in the hook stage total; absent = none. */
   hookPenalty?: HookPenalty;
@@ -185,6 +192,8 @@ export function groupStandings(state: TournamentState, groupId: string): Standin
   const g = state.groups[groupId];
   if (!g) return [];
   const result = state.results[groupId];
+  const zero = Object.fromEntries(metricsFor(configForStage(state, g.stageId)).map((d) => [d.id, 0]));
+  const inGroup = new Set<string>();
   const rows = new Map<string, StandingRow>(
     g.teamIds.map((t) => [t, { teamId: t, played: 0, wins: 0, losses: 0, totals: {}, advances: !!result?.advancers?.includes(t) }]),
   );
@@ -194,6 +203,7 @@ export function groupStandings(state: TournamentState, groupId: string): Standin
       const tid = resolveSlot(state, m, side);
       const row = tid ? rows.get(tid) : undefined;
       if (!row) continue;
+      inGroup.add(row.teamId);
       const totals = sideTotals(state, m, side);
       for (const [k, v] of Object.entries(totals)) row.totals[k] = k === HOOK_METRIC_ID ? round2((row.totals[k] ?? 0) + v) : (row.totals[k] ?? 0) + v;
       const penalty = addPenalties(row.hookPenalty ?? null, sideHookPenalty(state, m, side));
@@ -205,6 +215,8 @@ export function groupStandings(state: TournamentState, groupId: string): Standin
       }
     }
   }
+  // Teams without a matchup yet start at 0.
+  for (const r of rows.values()) if (!inGroup.has(r.teamId)) r.totals = { ...zero };
   const list = [...rows.values()];
   if (result?.ranks?.length) {
     const rank = new Map(result.ranks.map((t, i) => [t, i + 1]));

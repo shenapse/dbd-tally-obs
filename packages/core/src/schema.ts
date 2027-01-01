@@ -48,15 +48,27 @@ const penaltyAmount = z.number().multipleOf(0.01).min(0).max(PENALTY_MAX);
 
 export const HookPenaltySchema = z.object({ enabled: z.boolean(), unit: penaltyAmount.min(0.01) });
 
+/** More than all built-in and custom metrics of an event. */
+const WINNER_RULE_MAX = 24;
+export const WinnerRuleSchema = z.object({
+  order: z
+    .array(id)
+    .max(WINNER_RULE_MAX)
+    .refine((o) => new Set(o).size === o.length, 'duplicate metric in winner rule'),
+});
+
 export const ConfigPatchSchema = z.object({
   name: I18nTextSchema.optional(),
   mode: z.enum(['1v4', '1v1']).optional(),
   customMetrics: z.array(MetricDefSchema).max(16).optional(),
+  optionalMetrics: z.object({ deathHooks: z.boolean(), escapes: z.boolean() }).optional(),
   killers: z.array(KillerDefSchema).max(POOL_MAX).optional(),
   maps: z.array(MapDefSchema).max(POOL_MAX).optional(),
   pickerPlaysKillerFirst: z.boolean().optional(),
   hookPenalty: HookPenaltySchema.optional(),
   hookStatsCheck: z.boolean().optional(),
+  unpoweredFullHooksCheck: z.boolean().optional(),
+  winnerRule: WinnerRuleSchema.nullable().optional(),
   defaultBestOf: z.number().int().min(1).max(9).optional(),
   theme: ThemeSchema.optional(),
   sandbox: z.boolean().optional(),
@@ -99,12 +111,21 @@ export const TeamSchema = z.object({
   players: z.array(I18nTextSchema).max(16).optional(),
 });
 
+/** Omitted = inherited from the event; `winnerRule: null` = no rule in this stage. */
+export const StageRulesSchema = z.object({
+  optionalMetrics: z.object({ deathHooks: z.boolean().optional(), escapes: z.boolean().optional() }).optional(),
+  hookStatsCheck: z.boolean().optional(),
+  unpoweredFullHooksCheck: z.boolean().optional(),
+  winnerRule: WinnerRuleSchema.nullable().optional(),
+});
+
 export const StageSchema = z.object({
   id,
   kind: z.enum(['groups', 'single_elim', 'double_elim', 'custom']),
   label: I18nTextSchema,
   order: z.number().int(),
   bestOf: z.number().int().min(1).max(9),
+  rules: StageRulesSchema.optional(),
 });
 
 export const GroupSchema = z.object({
@@ -145,7 +166,10 @@ export const EventInputSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('config.set'), payload: ConfigPatchSchema }),
   z.object({ type: z.literal('team.upsert'), payload: TeamSchema }),
   z.object({ type: z.literal('team.remove'), payload: z.object({ id }) }),
-  z.object({ type: z.literal('stage.upsert'), payload: StageSchema }),
+  // Operators may save stages but not their rules, so rules are dropped here and only change through stage.setRules.
+  z.object({ type: z.literal('stage.upsert'), payload: StageSchema.omit({ rules: true }) }),
+  /** Replaces all overrides of a stage; null = back to the event's settings. Organizer only. */
+  z.object({ type: z.literal('stage.setRules'), payload: z.object({ stageId: id, rules: StageRulesSchema.nullable() }) }),
   z.object({ type: z.literal('stage.remove'), payload: z.object({ id }) }),
   z.object({ type: z.literal('group.upsert'), payload: GroupSchema }),
   z.object({ type: z.literal('group.remove'), payload: z.object({ id }) }),
@@ -204,8 +228,10 @@ export const EventInputSchema = z.discriminatedUnion('type', [
       matchupId: id,
       game: z.number().int().min(0).max(8),
       winner: z.enum(['a', 'b', 'draw']).nullable(),
-      // Staff saw that the set's hook stages and fresh hooks don't add up, and declare anyway.
+      // Staff saw that the set's stats don't add up, and declare anyway.
       confirmInconsistent: z.literal(true).optional(),
+      // Staff saw that the event's winner rule gives another result, and declare anyway.
+      confirmRuleMismatch: z.literal(true).optional(),
     }),
   }),
   z.object({ type: z.literal('matchup.declareWinner'), payload: z.object({ matchupId: id, winner: ab.nullable() }) }),

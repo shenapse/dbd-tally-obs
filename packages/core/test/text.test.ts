@@ -192,10 +192,10 @@ describe('text formats', () => {
   });
   it('catalog: private placeholders only for participants, per-metric ones per event', () => {
     const s = project(base);
-    const aud = placeholderCatalog(s.config, 'audience').map((p) => p.name);
+    const aud = placeholderCatalog(s, 'audience').map((p) => p.name);
     expect(aud).not.toContain('lobby');
     expect(aud).toContain('K.hookStages');
-    expect(placeholderCatalog(s.config, 'participant').map((p) => p.name)).toContain('lobby');
+    expect(placeholderCatalog(s, 'participant').map((p) => p.name)).toContain('lobby');
   });
   it('defaults pass the schema; duplicate ids are refused', () => {
     expect(TextFormatListSchema.safeParse([...DEFAULT_AUDIENCE_FORMATS]).success).toBe(true);

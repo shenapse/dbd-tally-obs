@@ -4,6 +4,7 @@ import { EventPage } from '../components/EventPage';
 import { panelId, tabId, Tabs } from '../components/common';
 import { TextsTab } from '../components/Texts';
 import { OpenInputContext } from '../lib/openInput';
+import { OpenStagesContext } from '../lib/openTab';
 import { InputConsole, SEL_KEY } from './input/InputConsole';
 import { Bracket } from './staff/Bracket';
 import { EventSettings } from './staff/EventSettings';
@@ -53,7 +54,9 @@ function TabbedStaff({ tabs, storageKey }: { tabs: TabId[]; storageKey: string }
     <OpenInputContext.Provider value={openInput}>
       <Tabs tabs={tabs.map((id) => ({ id, label: t(`tab.${id}` as MessageKey) }))} active={tab} onChange={choose} label={t('a11y.sections')} />
       <main className="content" id={panelId('main')} role="tabpanel" aria-labelledby={tabId('main', tab)}>
-        <View />
+        <OpenStagesContext.Provider value={tabs.includes('stages') ? () => choose('stages') : null}>
+          <View />
+        </OpenStagesContext.Provider>
       </main>
     </OpenInputContext.Provider>
   );

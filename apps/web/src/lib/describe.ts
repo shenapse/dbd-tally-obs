@@ -1,6 +1,7 @@
-import { metricById, text, type Lang, type LogEntry, type Matchup, type Projector, type TournamentState } from '@dto/core';
+import { allMetrics, text, type Lang, type LogEntry, type Matchup, type Projector, type TournamentState } from '@dto/core';
 import { translate } from '../i18n';
 import { formatMetric, sideName, teamName } from './format';
+import { ruleChips } from './stageRules';
 
 /** What `describeEntry` reads from the log: a Projector, or a partial log (admin activity). */
 export type DescribeLog = Pick<Projector, 'entries' | 'bySeq'>;
@@ -36,6 +37,12 @@ export function describeEntry(e: LogEntry, state: TournamentState, proj: Describ
       return `${T('desc.team.remove')}: ${teamName(state, e.payload.id, lang, e.payload.id)}`;
     case 'stage.upsert':
       return T('desc.stage.upsert', { name: text(e.payload.label, lang) });
+    case 'stage.setRules': {
+      const { stageId, rules } = e.payload;
+      const st = state.stages[stageId];
+      const chips = ruleChips(state.config, rules ?? undefined, lang);
+      return T('desc.stage.setRules', { name: st ? text(st.label, lang) : stageId, rules: chips.join(' · ') || T('stages.rules.defaults') });
+    }
     case 'stage.remove':
       return T('desc.stage.remove');
     case 'group.upsert':
@@ -56,7 +63,7 @@ export function describeEntry(e: LogEntry, state: TournamentState, proj: Describ
     case 'metric.set':
     case 'timer.start':
     case 'timer.stop': {
-      const def = metricById(state.config, e.payload.metric);
+      const def = allMetrics(state).find((m) => m.id === e.payload.metric);
       const base = { game: e.payload.ref.game + 1, half: e.payload.ref.half + 1, metric: def ? text(def.label, lang) : e.payload.metric };
       if (e.type === 'metric.inc') return T('desc.metric.inc', { ...base, delta: e.payload.delta > 0 ? `+${e.payload.delta}` : String(e.payload.delta) });
       if (e.type === 'metric.set') return T('desc.metric.set', { ...base, value: formatMetric(def, e.payload.value) });
@@ -87,7 +94,8 @@ export function describeEntry(e: LogEntry, state: TournamentState, proj: Describ
     case 'game.declareWinner':
       return (
         T('desc.game.declareWinner', { game: e.payload.game + 1, team: ab(state.matchups[e.payload.matchupId], e.payload.winner) }) +
-        (e.payload.confirmInconsistent ? T('desc.mismatchConfirmed') : '')
+        (e.payload.confirmInconsistent ? T('desc.mismatchConfirmed') : '') +
+        (e.payload.confirmRuleMismatch ? T('desc.ruleMismatchConfirmed') : '')
       );
     case 'matchup.setLive':
       return e.payload.live

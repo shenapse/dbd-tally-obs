@@ -1,11 +1,19 @@
-import { gameHookIssues } from './hookCheck';
-import { metricById } from './metrics';
+import { builtinMetricsFor, metricById } from './metrics';
 import { penaltiesOn } from './penalties';
 import { firstKillerAfter, killerById, mapById, mapsForKiller } from './pools';
 import type { EventInput } from './schema';
 import type { Projector } from './reducer';
 import { isGameLocked, otherSide } from './selectors';
-import type { Slot, TournamentState } from './types';
+import { configForMatchup } from './stageRules';
+import { gameStatsIssues } from './statsCheck';
+import type { Mode, OptionalMetrics, Slot, TournamentState } from './types';
+import { evaluateWinnerRule } from './winnerRule';
+
+/** Ids of the optional built-in metrics that `on` turns on. */
+const optionalMetricIds = (mode: Mode, on: Partial<OptionalMetrics> | undefined): string[] =>
+  builtinMetricsFor({ mode, optionalMetrics: { deathHooks: !!on?.deathHooks, escapes: !!on?.escapes } })
+    .filter((m) => m.optional)
+    .map((m) => m.id);
 
 /**
  * Validate an (already schema-checked) event against the current head state.
@@ -28,6 +36,16 @@ export function validateAgainstState(proj: Projector, ev: EventInput): string | 
         if (m.min > m.max) return 'invalid_metric_range';
         ids.add(m.id);
       }
+      // Turning an optional built-in metric on would replace a custom metric with its id. (Custom metrics
+      // named like an always-on metric are only ignored: older logs may contain them.)
+      // Checked only when a patch touches them, so that a clash left by an undo blocks no other setting.
+      const { mode = s.config.mode, customMetrics = s.config.customMetrics, optionalMetrics = s.config.optionalMetrics } = ev.payload;
+      const touched = ev.payload.mode || ev.payload.customMetrics || ev.payload.optionalMetrics;
+      // Stages may turn on a metric that is off for the event.
+      const optionalIds = new Set(
+        [optionalMetrics, ...Object.values(s.stages).map((st) => st.rules?.optionalMetrics)].flatMap((on) => optionalMetricIds(mode, on)),
+      );
+      if (touched && customMetrics.some((m) => optionalIds.has(m.id))) return 'duplicate_metric';
       const { killers = s.config.killers, maps = s.config.maps } = ev.payload;
       const mapIds = new Set(maps.map((m) => m.id));
       if (mapIds.size !== maps.length) return 'duplicate_map';
@@ -40,13 +58,25 @@ export function validateAgainstState(proj: Projector, ev: EventInput): string | 
       return null;
     case 'team.remove':
       return s.teams[ev.payload.id] ? null : 'unknown_team';
+    case 'stage.setRules': {
+      const { stageId, rules } = ev.payload;
+      if (!s.stages[stageId]) return 'unknown_stage';
+      // A winner rule may name metrics that are off in this stage: they are skipped when it is evaluated.
+      const on = optionalMetricIds(s.config.mode, rules?.optionalMetrics);
+      return s.config.customMetrics.some((m) => on.includes(m.id)) ? 'duplicate_metric' : null;
+    }
     case 'stage.remove':
       return s.stages[ev.payload.id] ? null : 'unknown_stage';
-    case 'group.upsert':
-      if (!s.stages[ev.payload.stageId]) return 'unknown_stage';
-      if (ev.payload.teamIds.some((t) => !s.teams[t])) return 'unknown_team';
-      if (new Set(ev.payload.teamIds).size !== ev.payload.teamIds.length) return 'duplicate_team';
+    case 'group.upsert': {
+      const p = ev.payload;
+      if (!s.stages[p.stageId]) return 'unknown_stage';
+      if (p.teamIds.some((t) => !s.teams[t])) return 'unknown_team';
+      if (new Set(p.teamIds).size !== p.teamIds.length) return 'duplicate_team';
+      // Its matchups would stay in the old stage, and so under other rules than the group.
+      const prev = s.groups[p.id];
+      if (prev && prev.stageId !== p.stageId && Object.values(s.matchups).some((m) => m.groupId === p.id)) return 'group_has_matchups';
       return null;
+    }
     case 'group.remove':
       return s.groups[ev.payload.id] ? null : 'unknown_group';
     case 'matchup.upsert': {
@@ -80,7 +110,7 @@ export function validateAgainstState(proj: Projector, ev: EventInput): string | 
       if (!h) return 'unknown_half';
       // Stopping a timer stays possible, so a timer can never be stuck running in a locked half.
       if (h.locked && ev.type !== 'timer.stop') return 'half_locked';
-      const def = metricById(s.config, ev.payload.metric);
+      const def = metricById(configForMatchup(s, s.matchups[ev.payload.ref.matchupId]), ev.payload.metric);
       if (!def) return 'unknown_metric';
       const cur = h.values[def.id] ?? 0;
       if (ev.type === 'metric.inc') {
@@ -132,11 +162,16 @@ export function validateAgainstState(proj: Projector, ev: EventInput): string | 
       return ev.payload.map.trim() && s.config.maps.length ? 'map_pool_only' : null;
     }
     case 'game.declareWinner': {
-      const g = s.matchups[ev.payload.matchupId]?.games[ev.payload.game];
+      const m = s.matchups[ev.payload.matchupId];
+      const g = m?.games[ev.payload.game];
       if (!g) return 'unknown_game';
-      // Declaring (not clearing) a winner checks the set's hook stats, unless staff confirmed the mismatch.
-      if (ev.payload.winner !== null && !ev.payload.confirmInconsistent && gameHookIssues(s.config, g).length) return 'inconsistent_stats';
-      return null;
+      // Declaring (not clearing) a winner checks the set's stats and the winner rule of its stage, unless staff confirmed the mismatch.
+      const { winner, confirmInconsistent, confirmRuleMismatch } = ev.payload;
+      if (winner === null) return null;
+      const config = configForMatchup(s, m);
+      if (!confirmInconsistent && gameStatsIssues(config, g).length) return 'inconsistent_stats';
+      const byRule = confirmRuleMismatch ? null : evaluateWinnerRule(config, g);
+      return byRule && byRule.winner !== winner ? 'winner_rule_mismatch' : null;
     }
     case 'matchup.setLive': {
       const m = s.matchups[ev.payload.matchupId];

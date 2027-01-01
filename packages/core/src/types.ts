@@ -26,7 +26,13 @@ export interface MetricDef {
   min: number;
   max: number;
   builtin?: boolean;
+  /** Built-in metric that is only used when the organizer turns it on (`EventConfig.optionalMetrics`). */
+  optional?: boolean;
 }
+
+/** Built-in 1v4 metrics that are off unless the organizer turns them on. */
+export type OptionalMetricId = 'deathHooks' | 'escapes';
+export type OptionalMetrics = Record<OptionalMetricId, boolean>;
 
 /** A map in the organizer's optional map pool. */
 export interface MapDef {
@@ -55,10 +61,18 @@ export interface HookPenaltyConfig {
   unit: number;
 }
 
+/** Event rule for the winner of a set: count metrics compared in this order, the larger number wins, the first difference decides. */
+export interface WinnerRule {
+  /** Metric ids. */
+  order: string[];
+}
+
 export interface EventConfig {
   name: I18nText;
   mode: Mode;
   customMetrics: MetricDef[];
+  /** Turning a metric off hides its values but keeps them. */
+  optionalMetrics: OptionalMetrics;
   /** Killer pool; empty = not configured. */
   killers: KillerDef[];
   /** Map pool; empty = not configured. */
@@ -67,11 +81,15 @@ export interface EventConfig {
   pickerPlaysKillerFirst: boolean;
   hookPenalty: HookPenaltyConfig;
   /**
-   * 1v4: check that hook stages and fresh hooks can happen together when a set winner is declared:
-   * ceil(hookStages / 3) <= freshHooks. Off for rules that give hook stages without a hook (mori,
-   * bleed-out, disconnect). freshHooks <= hookStages is checked either way.
+   * 1v4: hook stages come only from hooks, so they are also checked against the number of hooked
+   * survivors when a set winner is declared. Off for rules that give hook stages without a hook (mori,
+   * bleed-out, disconnect). Checks that hold either way always run (see statsCheck.ts).
    */
   hookStatsCheck: boolean;
+  /** 1v4: a finished half with fewer than 5 gens must have all 12 hook stages (rules that score survivors left behind as sacrificed). */
+  unpoweredFullHooksCheck: boolean;
+  /** 1v4: who wins a set by the event's rules, compared with what staff declare. null = not checked. Never declares a winner. */
+  winnerRule: WinnerRule | null;
   defaultBestOf: number;
   theme: Theme;
   sandbox: boolean;
@@ -88,12 +106,23 @@ export interface Team {
 
 export type StageKind = 'groups' | 'single_elim' | 'double_elim' | 'custom';
 
+/** Event settings a stage overrides. An absent field is inherited from the event (see stageRules.ts). */
+export interface StageRules {
+  optionalMetrics?: Partial<OptionalMetrics>;
+  hookStatsCheck?: boolean;
+  unpoweredFullHooksCheck?: boolean;
+  /** Absent = inherited, null = no rule in this stage. */
+  winnerRule?: WinnerRule | null;
+}
+
 export interface Stage {
   id: string;
   kind: StageKind;
   label: I18nText;
   order: number;
   bestOf: number;
+  /** Set by the organizer with `stage.setRules`; absent = the event's settings apply. */
+  rules?: StageRules;
 }
 
 export interface Group {

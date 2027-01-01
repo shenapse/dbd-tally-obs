@@ -620,8 +620,9 @@ export class EventRoom extends DurableObject<Env> {
           if (!proj.bySeq(e.payload.seq)) fail(422, 'unknown_entry', { index: i });
         } else {
           const err = validateAgainstState(proj, e);
-          // Logs from before the hook stats check may declare a set winner over stats that don't add up.
-          if (err && err !== 'inconsistent_stats') fail(422, err, { index: i });
+          // Logs from before these checks may declare a set winner over stats that don't add up or against the winner rule,
+          // or move a group with matchups to another stage.
+          if (err && !['inconsistent_stats', 'winner_rule_mismatch', 'group_has_matchups'].includes(err)) fail(422, err, { index: i });
         }
         proj.append([e]);
       }

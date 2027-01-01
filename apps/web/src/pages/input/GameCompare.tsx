@@ -1,42 +1,46 @@
-import { compareGame, formatPenalty, text, type AB, type ComparedMetric, type GameWinner, type Matchup } from '@dto/core';
+import { compareGame, configForMatchup, evaluateWinnerRule, formatPenalty, text, type AB, type ComparedMetric, type GameWinner, type Matchup } from '@dto/core';
 import { useI18n } from '../../i18n';
 import { formatMetric, sideColor, sideName } from '../../lib/format';
 import { halfKey, resetCollapsed } from '../../lib/halfCollapse';
 import { useNow, useStream } from '../../lib/streamContext';
 import { useToast } from '../../lib/toast';
-import { useHookCheck } from '../../lib/useHookCheck';
+import { useStatsCheck } from '../../lib/useStatsCheck';
 
 /**
  * Both teams' stats for one game side by side, with the winner buttons under them. Differences are
- * shown neutrally: staff decide what they mean, so nothing here suggests a winner.
+ * shown neutrally, and staff declare the winner. If the stage has a winner rule, a line says what it
+ * gives, but no button is preselected and a declaration is never changed.
  */
 export function GameCompare({ m, game, canEdit }: { m: Matchup; game: number; canEdit: boolean }) {
   const { t, lang } = useI18n();
   const s = useStream();
   const g = m.games[game]!;
   useNow(47, g.halves.some((h) => Object.keys(h.timers).length > 0));
-  const rows = compareGame(s.state.config, g, s.serverNow());
+  const config = configForMatchup(s.state, m);
+  const rows = compareGame(config, g, s.serverNow());
   // Before a killer side is set there are no pads to enter values on; the half panels ask for it.
   const missing = g.halves.every((h) => h.killer) && rows.some((r) => r.a.value === null || r.b.value === null);
   const name = (side: AB) => sideName(s.state, m, side, lang, side.toUpperCase());
   const toast = useToast();
-  const { lines, confirmMismatch } = useHookCheck();
+  const { lines, winnerName, ruleText, confirmLock, confirmDeclare } = useStatsCheck(m);
+  const byRule = evaluateWinnerRule(config, g);
   const declare = (winner: GameWinner) => {
-    // Hook stats that can't happen together are confirmed by staff, never silently accepted (the server checks too).
-    const { ok, confirmed } = winner === null ? { ok: true, confirmed: false } : confirmMismatch(g, game, 'declare');
-    if (!ok) return;
-    return s.append([{ type: 'game.declareWinner', payload: { matchupId: m.id, game, winner, ...(confirmed ? { confirmInconsistent: true } : {}) } }]);
+    // Stats that can't happen together, or a winner against the rule, are confirmed by staff,
+    // never silently accepted (the server checks too).
+    const flags = winner === null ? {} : confirmDeclare(game, winner);
+    if (!flags) return;
+    return s.append([{ type: 'game.declareWinner', payload: { matchupId: m.id, game, winner, ...flags } }]);
   };
   const checkStats = () => {
     const list = lines(g);
-    if (list.length) toast.push('error', t('input.checkStatsBad', { game: game + 1, list: list.join(' / ') }));
+    if (list.length) toast.push('error', t('input.checkStatsBad', { game: game + 1, list: list.join('\n') }));
     else toast.push('success', t('input.checkStatsOk', { game: game + 1 }));
   };
   const open = ([0, 1] as const).filter((h) => !g.halves[h].locked);
   const timerRunning = open.some((h) => Object.keys(g.halves[h].timers).length > 0);
   /** Offered once the set has a winner; staff decide, nothing locks by itself. */
   const lockBoth = async () => {
-    if (!confirmMismatch(g, game, 'lock', open).ok) return;
+    if (!confirmLock(g, game, open)) return;
     const ok = await s.append(open.map((half) => ({ type: 'half.setLock', payload: { ref: { matchupId: m.id, game, half }, locked: true } }) as const));
     if (ok) for (const half of open) resetCollapsed(halfKey(s.eventId, { matchupId: m.id, game, half }));
   };
@@ -101,12 +105,16 @@ export function GameCompare({ m, game, canEdit }: { m: Matchup; game: number; ca
         </tbody>
       </table>
       {missing && <p className="hint compare-hint">{t('input.compareMissing')}</p>}
-      {s.state.config.mode === '1v4' && (
+      {config.mode === '1v4' && (
         <div className="compare-check">
           <button type="button" className="btn-sm btn-ghost" onClick={checkStats}>
             {t('input.checkStats')}
           </button>
         </div>
+      )}
+      {byRule && g.declaredWinner === null && <p className="compare-rule">{t('rule.by', { rule: ruleText(byRule) })}</p>}
+      {byRule && g.declaredWinner !== null && byRule.winner !== g.declaredWinner && (
+        <p className="notice warn compare-rule">{t('rule.declared', { declared: winnerName(g.declaredWinner), rule: ruleText(byRule) })}</p>
       )}
       <div className="compare-actions" role="group" aria-label={t('input.declareGame')}>
         {winButton('a')}

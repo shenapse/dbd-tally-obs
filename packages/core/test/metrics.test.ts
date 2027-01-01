@@ -73,6 +73,28 @@ describe('metricsFor / metricById', () => {
     expect(custom[0]!.builtin).toBe(true); // input not mutated
   });
 
+  it('optional metrics: off by default, each on its own, in a fixed order before custom metrics', () => {
+    const ids = (optionalMetrics?: { deathHooks: boolean; escapes: boolean }, mode: '1v4' | '1v1' = '1v4') =>
+      metricsFor({ mode, customMetrics: [custom[0]!], ...(optionalMetrics && { optionalMetrics }) }).map((m) => m.id);
+    const base = ['gens', 'hookStages', 'freshHooks'];
+    expect(ids()).toEqual([...base, 'pallets']);
+    expect(ids({ deathHooks: false, escapes: false })).toEqual([...base, 'pallets']);
+    expect(ids({ deathHooks: true, escapes: false })).toEqual([...base, 'deathHooks', 'pallets']);
+    expect(ids({ deathHooks: false, escapes: true })).toEqual([...base, 'escapes', 'pallets']);
+    expect(ids({ deathHooks: true, escapes: true })).toEqual([...base, 'deathHooks', 'escapes', 'pallets']);
+    expect(ids({ deathHooks: true, escapes: true }, '1v1')).toEqual(['chaseTimeMs', 'pallets']);
+    const on = { mode: '1v4', customMetrics: [], optionalMetrics: { deathHooks: true, escapes: true } } as const;
+    expect(metricById({ ...on, customMetrics: [] }, 'deathHooks')).toMatchObject({ kind: 'count', side: 'killer', min: 0, max: 4 });
+    expect(metricById({ ...on, customMetrics: [] }, 'escapes')).toMatchObject({ kind: 'count', side: 'survivor', min: 0, max: 4 });
+  });
+
+  it('a custom metric named like an optional one keeps working while that one is off', () => {
+    const own: MetricDef = { id: 'escapes', label: { primary: 'Own' }, kind: 'count', side: 'survivor', min: 0, max: 9 };
+    expect(metricById({ mode: '1v4', customMetrics: [own] }, 'escapes')).toMatchObject({ max: 9, builtin: false });
+    const on = metricsFor({ mode: '1v4', customMetrics: [own], optionalMetrics: { deathHooks: false, escapes: true } });
+    expect(on.filter((m) => m.id === 'escapes')).toMatchObject([{ max: 4, builtin: true }]);
+  });
+
   it('metricById', () => {
     expect(metricById({ mode: '1v4', customMetrics: custom }, 'pallets')!.label.primary).toBe('Pallets');
     expect(metricById({ mode: '1v4', customMetrics: [] }, 'chaseTimeMs')).toBeUndefined();

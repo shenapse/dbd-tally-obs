@@ -22,7 +22,8 @@ import {
   sortedMatchups,
   text,
 } from './selectors';
-import type { AB, GameWinner, Half, Lang, Matchup, MetricDef, Mode, Side, StageKind, TournamentState } from './types';
+import { configForMatchup, groupMetrics } from './stageRules';
+import type { AB, EventConfig, GameWinner, Half, Lang, Matchup, MetricDef, Mode, Side, StageKind, TournamentState } from './types';
 
 /** What an overlay asks for (query parameters of GET /overlay, or fields of the WebSocket auth message). */
 export const OverlaySelectionSchema = z.object({
@@ -48,6 +49,12 @@ export interface OverlayMetric {
   /** Penalty contained in `value`, e.g. "−0.5"; null = none. */
   penalty: string | null;
 }
+
+/** A metric without a value, e.g. for a column header. */
+export type OverlayMetricDef = Pick<OverlayMetric, 'id' | 'label' | 'kind' | 'max'>;
+
+/** A group table total. null = the metric is off in the stages of all the team's matchups: show it blank, not as 0. */
+export type OverlayTotal = Omit<OverlayMetric, 'value'> & { value: number | null };
 
 export interface OverlayTeam {
   /** null while the slot is undecided; `name` is then null too. */
@@ -91,6 +98,8 @@ export interface OverlayMatchup {
   /** e.g. "Semi-final" or the group name. */
   context: string;
   bestOf: number;
+  /** The metrics in use, which can differ per stage. */
+  metrics: OverlayMetricDef[];
   a: OverlaySide;
   b: OverlaySide;
   winner: AB | null;
@@ -118,7 +127,8 @@ export interface OverlayGroupRow extends OverlayTeam {
   played: number;
   wins: number;
   losses: number;
-  totals: OverlayMetric[];
+  /** One per entry of the group's `metrics`, in that order. */
+  totals: OverlayTotal[];
 }
 
 export interface OverlayData {
@@ -135,7 +145,7 @@ export interface OverlayData {
   /** The stage in focus (for a bracket: the entries of `matchups` with its id). */
   stage: { id: string; kind: StageKind; label: string } | null;
   /** Tables of the groups in focus. */
-  groups: { id: string; label: string; rows: OverlayGroupRow[] }[];
+  groups: { id: string; label: string; metrics: OverlayMetricDef[]; rows: OverlayGroupRow[] }[];
   /** All matchups of the event, in order. */
   matchups: OverlayMatchupSummary[];
 }
@@ -156,28 +166,28 @@ export function overlayData(state: TournamentState, viewer: OverlayViewer, sel: 
   const viewTs = hold ? state.cursorTs : Math.max(state.cursorTs, viewer.now - viewer.delayMs);
   const matchupId = sel.matchup ?? cs?.matchupId ?? null;
   const focus = { matchupId, focusId: sel.focus ?? cs?.focusId ?? null };
-  const defs = metricsFor(state.config);
   const { theme } = state.config;
 
   const team = (id: string | null): OverlayTeam => {
     const t = id ? state.teams[id] : undefined;
     return { id: id ?? null, name: t ? text(t.name, lang) : id, short: t?.short ?? id, color: t?.color ?? null, logoUrl: t?.logoUrl ?? null };
   };
-  const base = (def: MetricDef) => ({ id: def.id, label: text(def.label, lang), kind: def.kind, max: def.max });
-  const sideMetrics = (half: Half, side: AB): OverlayMetric[] =>
-    defs
+  const base = (def: MetricDef): OverlayMetricDef => ({ id: def.id, label: text(def.label, lang), kind: def.kind, max: def.max });
+  const sideMetrics = (config: EventConfig, half: Half, side: AB): OverlayMetric[] =>
+    metricsFor(config)
       .filter((d) => creditedSide(half, d) === side)
       .map((d) => {
-        const penalty = hookPenalty(state.config, half, d);
+        const penalty = hookPenalty(config, half, d);
         return {
           ...base(d),
-          value: adjustedValue(state.config, half, d, viewTs),
+          value: adjustedValue(config, half, d, viewTs),
           ticking: !hold && isTimerRunning(half, d.id) && metricValue(half, d, viewTs) < d.max,
           penalty: penalty ? formatPenalty(penalty) : null,
         };
       });
 
   const detail = (m: Matchup): OverlayMatchup => {
+    const config = configForMatchup(state, m);
     const score = seriesScore(m);
     const cur = currentGameHalf(m);
     const half = m.games[cur.game]?.halves[cur.half];
@@ -188,14 +198,15 @@ export function overlayData(state: TournamentState, viewer: OverlayViewer, sel: 
         players: (id ? (state.teams[id]?.players ?? []) : []).map((p) => text(p, lang)),
         score: score[s],
         role: half?.killer ? (half.killer === s ? 'killer' : 'survivor') : null,
-        metrics: half ? sideMetrics(half, s) : [],
+        metrics: half ? sideMetrics(config, half, s) : [],
       };
     };
-    const halfOf = (h: Half, i: 0 | 1): OverlayHalf => ({ number: i === 0 ? 1 : 2, killer: h.killer, a: sideMetrics(h, 'a'), b: sideMetrics(h, 'b') });
+    const halfOf = (h: Half, i: 0 | 1): OverlayHalf => ({ number: i === 0 ? 1 : 2, killer: h.killer, a: sideMetrics(config, h, 'a'), b: sideMetrics(config, h, 'b') });
     return {
       id: m.id,
       context: matchupContext(state, m, lang),
       bestOf: m.bestOf,
+      metrics: metricsFor(config).map(base),
       a: side('a'),
       b: side('b'),
       winner: m.declaredWinner,
@@ -230,9 +241,10 @@ export function overlayData(state: TournamentState, viewer: OverlayViewer, sel: 
     },
     matchup: matchup ? detail(matchup) : null,
     stage: stage ? { id: stage.id, kind: stage.kind, label: text(stage.label, lang) } : null,
-    groups: focusGroupIds(state, focus).map((id) => ({
+    groups: focusGroupIds(state, focus).map((id) => ({ id, defs: groupMetrics(state, id) })).map(({ id, defs }) => ({
       id,
       label: text(state.groups[id]!.label, lang),
+      metrics: defs.map(base),
       rows: groupStandings(state, id).map((r) => ({
         ...team(r.teamId),
         rank: r.rank ?? null,
@@ -242,7 +254,7 @@ export function overlayData(state: TournamentState, viewer: OverlayViewer, sel: 
         losses: r.losses,
         totals: defs.map((d) => ({
           ...base(d),
-          value: r.totals[d.id] ?? 0,
+          value: r.totals[d.id] ?? null,
           ticking: false,
           penalty: d.id === HOOK_METRIC_ID && r.hookPenalty ? formatPenalty(r.hookPenalty) : null,
         })),

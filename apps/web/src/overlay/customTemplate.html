@@ -97,7 +97,7 @@ function render(data) {
   $('#groupTable').replaceChildren(...data.groups.flatMap((g) => {
     const table = el('table');
     const head = el('tr');
-    head.append(...['#', '', 'W', 'L', ...(g.rows[0]?.totals ?? []).map((x) => x.label)].map((t) => el('th', t)));
+    head.append(...['#', '', 'W', 'L', ...g.metrics.map((x) => x.label)].map((t) => el('th', t)));
     table.append(head);
     for (const r of g.rows) {
       const tr = el('tr', undefined, r.advances ? 'advances' : '');
@@ -133,6 +133,8 @@ function renderMatchup({ matchup: m, lang }) {
 
 /** A metric as text; running stopwatches count on from the moment the data arrived. */
 function format(metric) {
+  // null: this metric is not used in the team's stage / そのステージで使わない指標は null
+  if (metric.value === null) return '';
   // `value` already contains the penalty / value はペナルティ込みの値
   if (metric.kind !== 'time') return metric.value + (metric.penalty ? ` (${metric.penalty})` : '');
   const ms = Math.min(metric.max, metric.value + (metric.ticking ? performance.now() - receivedAt : 0));
