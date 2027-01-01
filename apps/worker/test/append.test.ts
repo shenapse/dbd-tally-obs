@@ -54,6 +54,52 @@ describe('append', () => {
     expect((await declare()).status).toBe(200);
   });
 
+  it('set winner: winner_rule_mismatch unless confirmed, next to the stats confirm', async () => {
+    const { org } = await setup();
+    const at = (half: 0 | 1, metric: string, value: number): EventInput => ({ type: 'metric.set', payload: { ref: { ...ref(), half }, metric, value } });
+    expect(
+      (
+        await org.append(
+          { type: 'config.set', payload: { winnerRule: { order: ['gens', 'hookStages', 'deathHooks'] }, optionalMetrics: { deathHooks: true, escapes: false } } },
+          { type: 'half.setKiller', payload: { ref: ref(), killer: 'a' } },
+          ...[at(0, 'hookStages', 3), at(0, 'freshHooks', 2), at(0, 'deathHooks', 1)],
+          ...[at(1, 'hookStages', 2), at(1, 'freshHooks', 2)],
+        )
+      ).status,
+    ).toBe(200);
+    const declare = (winner: 'a' | 'b', extra = {}) => org.append({ type: 'game.declareWinner', payload: { matchupId: M, game: 0, winner, ...extra } });
+    const bad = await declare('b');
+    expect([bad.status, bad.body]).toEqual([422, { error: 'winner_rule_mismatch', index: 0 }]);
+    expect((await declare('b', { confirmRuleMismatch: true })).status).toBe(200);
+    expect((await declare('a')).status).toBe(200);
+    // Two death hooks over two fresh hooks need 4 stages.
+    expect((await org.append(at(0, 'deathHooks', 2))).status).toBe(200);
+    expect((await declare('b', { confirmRuleMismatch: true })).body.error).toBe('inconsistent_stats');
+    expect((await declare('b', { confirmRuleMismatch: true, confirmInconsistent: true })).status).toBe(200);
+    expect((await org.append({ type: 'config.set', payload: { winnerRule: { order: ['gens', 'gens'] } } })).status).toBe(400);
+  });
+
+  it('stage rules: organizer only, apply per stage, and survive a stage edit by an operator', async () => {
+    const { org, op } = await setup();
+    const stage = Object.values((await org.get('/snapshot')).body.state.stages)[0] as { id: string };
+    const setRules: EventInput = { type: 'stage.setRules', payload: { stageId: stage.id, rules: { optionalMetrics: { escapes: true }, winnerRule: null } } };
+    const denied = await op.append(setRules);
+    expect([denied.status, denied.body]).toEqual([403, { error: 'forbidden', index: 0 }]);
+    expect((await org.append(inc(1, 'escapes'))).body.error).toBe('unknown_metric');
+    const saved = await org.append(setRules);
+    expect(saved.status).toBe(200);
+    const { seq } = saved.body.entries[0];
+    expect((await org.append(inc(1, 'escapes'))).status).toBe(200);
+    // Rules sent along with a stage are dropped, and saving the stage keeps the organizer's.
+    expect((await op.append({ type: 'stage.upsert', payload: { ...stage, bestOf: 5, rules: { hookStatsCheck: false } } } as never)).status).toBe(200);
+    expect((await org.get('/snapshot')).body.state.stages[stage.id]).toMatchObject({ bestOf: 5, rules: { optionalMetrics: { escapes: true }, winnerRule: null } });
+    expect((await op.append({ type: 'revoke', payload: { seq } })).status).toBe(403);
+    const undo = await org.append({ type: 'revoke', payload: { seq } });
+    expect(undo.status).toBe(200);
+    expect((await op.append({ type: 'revoke', payload: { seq: undo.body.entries[0].seq } })).status).toBe(403);
+    expect((await org.get('/snapshot')).body.state.stages[stage.id]).not.toHaveProperty('rules');
+  });
+
   it('inputters need a claim; claims are exclusive unless forced by staff', async () => {
     const { inp, inp2, op, inpId } = await setup();
     const noClaim = await inp.append(inc());

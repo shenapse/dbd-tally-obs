@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultCasterState, overlayData, reduce, type CasterState, type EventInput } from '../src';
-import { LogBuilder, basicSetup, fslot, matchup, ref, team, tslot } from './helpers';
+import { LogBuilder, basicSetup, fslot, halfResultText, matchup, ref, team, tslot } from './helpers';
 
 const build = (...evs: EventInput[]) => {
   const log = new LogBuilder();
@@ -35,6 +35,25 @@ describe('overlayData', () => {
       ['m1', 'T1', 'T2'],
       ['m2', 'T1', null],
     ]);
+  });
+
+  it('lists optional metrics only while they are on, in overlays and texts; the winner rule never shows', () => {
+    const evs: EventInput[] = [
+      { type: 'config.set', payload: { optionalMetrics: { deathHooks: true, escapes: true }, winnerRule: { order: ['hookStages'] } } },
+      { type: 'half.setKiller', payload: { ref: ref('m1'), killer: 'a' } },
+      { type: 'metric.set', payload: { ref: ref('m1'), metric: 'deathHooks', value: 2 } },
+      { type: 'metric.set', payload: { ref: ref('m1'), metric: 'escapes', value: 1 } },
+    ];
+    const show = (state: ReturnType<typeof build>) => {
+      const m = overlayData(state, { cursor: state.cursor, delayMs: 0, now: 0 }, { matchup: 'm1' }).matchup!;
+      return [m.a.metrics, m.b.metrics].map((l) => l.map((x) => `${x.id}=${x.value}`).join());
+    };
+    const on = build(...evs);
+    expect(show(on)).toEqual(['hookStages=0,freshHooks=0,deathHooks=2', 'gens=0,escapes=1']);
+    expect(halfResultText(on, 'm1', 0, 0, 'en')!.text).toMatch(/Death hooks: 2\).*\(Gens: 0 \/ Escapes: 1\)/);
+    expect(JSON.stringify(overlayData(on, { cursor: on.cursor, delayMs: 0, now: 0 }, { matchup: 'm1' }))).not.toContain('winnerRule');
+    const off = build(...evs, { type: 'config.set', payload: { optionalMetrics: { deathHooks: false, escapes: false } } });
+    expect(show(off)).toEqual(['hookStages=0,freshHooks=0', 'gens=0']);
   });
 
   it('includes penalties in the value', () => {

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { creditedSide, currentGameHalf, isGameLocked, matchupContext, metricsFor, type EventInput, type Matchup } from '@dto/core';
+import { configForMatchup, creditedSide, currentGameHalf, isGameLocked, matchupContext, metricsFor, text, type EventInput, type Matchup } from '@dto/core';
 import { useI18n } from '../../i18n';
 import { sideColor, sideName } from '../../lib/format';
 import { halfKey, isCollapsed } from '../../lib/halfCollapse';
+import { ruleChips } from '../../lib/stageRules';
 import { useStream } from '../../lib/streamContext';
 import { useToast } from '../../lib/toast';
 import { DeclareMatchupWinner, SeriesScore } from '../../components/MatchupBits';
@@ -27,7 +28,8 @@ export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
   const g = m.games[Math.min(game, m.games.length - 1)];
   const gi = Math.min(game, m.games.length - 1);
 
-  // Keyboard shortcuts: digit n → + on the nth pad of the active half, Shift+digit → −; time pads toggle.
+  // Keyboard shortcuts: digit n → + on the nth metric in the active half, Shift+digit → −; time pads toggle.
+  // Keys follow the metric order, not the pads on screen, so a metric keeps its key when the sides swap.
   useEffect(() => {
     if (!canEdit || !g) return;
     const onKey = (e: KeyboardEvent) => {
@@ -44,9 +46,9 @@ export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
         toast.push('info', t(half.locked ? 'input.shortcutLocked' : 'input.shortcutCollapsed', { n: activeHalf + 1 }));
         return;
       }
-      const pads = (['a', 'b'] as const).flatMap((side) => metricsFor(s.state.config).filter((d) => creditedSide(half, d) === side));
-      const def = pads[Number(n) - 1];
-      if (!def) return;
+      const def = metricsFor(configForMatchup(s.state, m))[Number(n) - 1];
+      // Without a killer side there are no pads to count on.
+      if (!def || !creditedSide(half, def)) return;
       e.preventDefault();
       if (def.kind === 'time') {
         const running = half.timers[def.id] !== undefined;
@@ -62,12 +64,30 @@ export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [canEdit, g, gi, activeHalf, m.id, s, t, toast]);
+  }, [canEdit, g, gi, activeHalf, m, s, t, toast]);
+
+  const shortcutKeys = metricsFor(configForMatchup(s.state, m))
+    .slice(0, 9)
+    .map((d, i) => t('input.shortcutKey', { n: i + 1, label: text(d.label, lang) }))
+    .join(t('input.shortcutSep'));
+
+  const stageRules = s.state.config.mode === '1v4' ? ruleChips(s.state.config, s.state.stages[m.stageId]?.rules, lang) : [];
 
   return (
     <div className="stack">
       <section className="card match-head">
-        <div className="muted">{matchupContext(s.state, m, lang)} · BO{m.bestOf}</div>
+        <div className="muted">
+          {matchupContext(s.state, m, lang)} · BO{m.bestOf}
+          {stageRules.length > 0 && (
+            <>
+              {' '}
+              <span className="tag tag-warn" title={stageRules.join('\n')}>
+                {t('stages.rules.badge')}
+                <span className="sr-only">: {stageRules.join(', ')}</span>
+              </span>
+            </>
+          )}
+        </div>
         <div className="match-title">
           <span className="team-chip" style={{ borderColor: sideColor(s.state, m, 'a', '#666') }}>
             {sideName(s.state, m, 'a', lang, t('common.tbd'))}
@@ -146,7 +166,7 @@ export function MatchupInput({ m, claims }: { m: Matchup; claims: Claims }) {
                 <HalfPanel key={`${gi}-${h}`} m={m} game={gi} half={h} canEdit={canEdit} active={activeHalf === h} onFocus={() => setActiveHalf(h)} />
               ))}
             </div>
-            {canEdit && <p className="hint">{t('input.shortcuts')}</p>}
+            {canEdit && <p className="hint">{t('input.shortcuts', { keys: shortcutKeys })}</p>}
           </div>
         )}
       </div>

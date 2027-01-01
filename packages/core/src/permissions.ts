@@ -24,12 +24,16 @@ export const CONFIG_TYPES: ReadonlySet<EventType> = new Set<EventType>([
   'team.remove',
   'stage.upsert',
   'stage.remove',
+  'stage.setRules',
   'group.upsert',
   'group.remove',
   'matchup.upsert',
   'matchup.remove',
   'slot.override',
 ]);
+
+/** Config events operators may not append, undo or redo. */
+export const ORGANIZER_TYPES: ReadonlySet<EventType> = new Set<EventType>(['config.set', 'stage.setRules']);
 
 export const DECLARATION_TYPES: ReadonlySet<EventType> = new Set<EventType>([
   'game.declareWinner',
@@ -87,8 +91,8 @@ export function authorize(ev: EventInput, ctx: AuthContext): string | null {
   if (role === 'caster' || role === 'api') return 'forbidden';
   if (role === 'organizer') return null;
   const type = ev.type === 'revoke' ? underlyingType(ev, ctx.lookup) : ev.type;
-  // Operators may not change event config, including by undoing/redoing a config.set.
-  if (role === 'operator') return type === 'config.set' ? 'forbidden' : null;
+  // Operators may not change event config or stage rules, including by undoing/redoing such a change.
+  if (role === 'operator') return type && ORGANIZER_TYPES.has(type) ? 'forbidden' : null;
   // inputter
   if (!type || !INPUT_TYPES.has(type)) return 'forbidden';
   const mid = eventMatchupId(ev, ctx.lookup);

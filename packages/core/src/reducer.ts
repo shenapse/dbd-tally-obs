@@ -3,17 +3,21 @@ import { penaltyAmount } from './penalties';
 import { firstKillerAfter, killerById, mapById, picksAfter, ruleFirstKiller } from './pools';
 import type { EventInput, LogEntry } from './schema';
 import { hasGameData, otherSide } from './selectors';
-import type { AB, EventConfig, Game, Half, Matchup, TournamentState } from './types';
+import { configForMatchup, normalizeStageRules } from './stageRules';
+import type { AB, EventConfig, Game, Half, Matchup, Stage, TournamentState } from './types';
 
 export const DEFAULT_CONFIG: EventConfig = {
   name: { primary: 'New event' },
   mode: '1v4',
   customMetrics: [],
+  optionalMetrics: { deathHooks: false, escapes: false },
   killers: [],
   maps: [],
   pickerPlaysKillerFirst: false,
   hookPenalty: { enabled: false, unit: 0.5 },
   hookStatsCheck: true,
+  unpoweredFullHooksCheck: false,
+  winnerRule: null,
   defaultBestOf: 3,
   theme: { primary: '#e11d48', accent: '#0ea5e9' },
   sandbox: false,
@@ -117,9 +121,23 @@ export function applyEvent(state: TournamentState, ev: EventInput, ts: number): 
       delete state.teams[ev.payload.id];
       for (const g of Object.values(state.groups)) g.teamIds = g.teamIds.filter((t) => t !== ev.payload.id);
       return;
-    case 'stage.upsert':
-      state.stages[ev.payload.id] = structuredClone(ev.payload);
+    case 'stage.upsert': {
+      // Rules only change through stage.setRules, which operators may not use.
+      const next: Stage = structuredClone(ev.payload);
+      const rules = state.stages[next.id]?.rules;
+      if (rules) next.rules = rules;
+      else delete next.rules;
+      state.stages[next.id] = next;
       return;
+    }
+    case 'stage.setRules': {
+      const st = state.stages[ev.payload.stageId];
+      if (!st) return;
+      const rules = normalizeStageRules(ev.payload.rules);
+      if (rules) st.rules = rules;
+      else delete st.rules;
+      return;
+    }
     case 'stage.remove': {
       const sid = ev.payload.id;
       delete state.stages[sid];
@@ -175,7 +193,7 @@ export function applyEvent(state: TournamentState, ev: EventInput, ts: number): 
     case 'timer.start':
     case 'timer.stop': {
       const h = getHalf(state, ev.payload.ref);
-      const def = metricById(state.config, ev.payload.metric);
+      const def = metricById(configForMatchup(state, state.matchups[ev.payload.ref.matchupId]), ev.payload.metric);
       if (!h || !def) return;
       const key = def.id;
       const cur = h.values[key] ?? 0;

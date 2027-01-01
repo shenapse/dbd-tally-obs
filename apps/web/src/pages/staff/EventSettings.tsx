@@ -1,18 +1,32 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { BUILTIN_METRICS, isPenaltyAmount, PENALTY_MAX, text, type EventConfig, type MetricDef, type Mode } from '@dto/core';
+import { useContext, useEffect, useState, type FormEvent } from 'react';
+import { BUILTIN_METRICS, isPenaltyAmount, metricsFor, PENALTY_MAX, sortedStages, text, type EventConfig, type MetricDef, type Mode, type OptionalMetricId } from '@dto/core';
 import { useI18n } from '../../i18n';
 import { cleanI18n } from '../../lib/format';
+import { OpenStagesContext } from '../../lib/openTab';
+import { overriddenFields, type RuleField } from '../../lib/stageRules';
 import { useStream } from '../../lib/streamContext';
 import { useToast } from '../../lib/toast';
 import { Field, I18nTextField } from '../../components/common';
 import { PrivateFooterEditor } from '../../components/Texts';
 import { DeletePanel, ExportPanel, RehearsalPanel } from './EventTools';
+import { WinnerRuleEditor } from './WinnerRuleEditor';
 
 /** Killers, maps and the picker rule have their own tab (Pools). */
 type Draft = Omit<EventConfig, 'sandbox' | 'killers' | 'maps' | 'pickerPlaysKillerFirst'>;
 
 function toDraft(c: EventConfig): Draft {
-  return structuredClone({ name: c.name, mode: c.mode, customMetrics: c.customMetrics, defaultBestOf: c.defaultBestOf, hookPenalty: c.hookPenalty, hookStatsCheck: c.hookStatsCheck, theme: c.theme });
+  return structuredClone({
+    name: c.name,
+    mode: c.mode,
+    customMetrics: c.customMetrics,
+    optionalMetrics: c.optionalMetrics,
+    defaultBestOf: c.defaultBestOf,
+    hookPenalty: c.hookPenalty,
+    hookStatsCheck: c.hookStatsCheck,
+    unpoweredFullHooksCheck: c.unpoweredFullHooksCheck,
+    winnerRule: c.winnerRule,
+    theme: c.theme,
+  });
 }
 
 export function EventSettings() {
@@ -34,6 +48,14 @@ export function EventSettings() {
   const updateMetric = (i: number, patch: Partial<MetricDef>) =>
     update({ customMetrics: draft.customMetrics.map((m, j) => (j === i ? { ...m, ...patch } : m)) });
 
+  const metrics = metricsFor(draft);
+  /** What the editor shows: metrics that are gone or off don't stay in the rule, and an empty order is no rule. Kept as is in 1v1, where it is hidden. */
+  const savedRule = () => {
+    if (!draft.winnerRule || draft.mode !== '1v4') return draft.winnerRule;
+    const order = draft.winnerRule.order.filter((id) => metrics.some((m) => m.id === id && m.kind === 'count'));
+    return order.length ? { order } : null;
+  };
+
   const save = async (e: FormEvent) => {
     e.preventDefault();
     const theme = { primary: draft.theme.primary, accent: draft.theme.accent, ...(draft.theme.logoUrl?.trim() ? { logoUrl: draft.theme.logoUrl.trim() } : {}) };
@@ -49,6 +71,9 @@ export function EventSettings() {
           defaultBestOf: draft.defaultBestOf,
           hookPenalty,
           hookStatsCheck: draft.hookStatsCheck,
+          unpoweredFullHooksCheck: draft.unpoweredFullHooksCheck,
+          winnerRule: savedRule(),
+          optionalMetrics: draft.optionalMetrics,
           theme,
           customMetrics: draft.customMetrics.map((m) => ({ ...m, label: cleanI18n(m.label), builtin: undefined })),
         },
@@ -65,6 +90,7 @@ export function EventSettings() {
 
   const isTime = (m: MetricDef) => m.kind === 'time';
   const scale = (m: MetricDef) => (isTime(m) ? 1000 : 1);
+  const optional = BUILTIN_METRICS[draft.mode].filter((m) => m.optional);
 
   return (
     <div className="stack">
@@ -93,6 +119,20 @@ export function EventSettings() {
               {t('settings.hookCheckOn')}
             </label>
             <p className="hint">{t('settings.hookCheckHint')}</p>
+            <label className="check">
+              <input type="checkbox" checked={draft.unpoweredFullHooksCheck} onChange={(e) => update({ unpoweredFullHooksCheck: e.target.checked })} />
+              {t('settings.unpoweredCheckOn')}
+            </label>
+            <p className="hint">{t('settings.unpoweredCheckHint')}</p>
+            <StageOverrides fields={['hookStatsCheck', 'unpoweredFullHooksCheck']} dirty={dirty} />
+          </section>
+        )}
+
+        {draft.mode === '1v4' && (
+          <section className="card stack">
+            <h3>{t('settings.winnerRule')}</h3>
+            <WinnerRuleEditor rule={draft.winnerRule} metrics={metrics} onChange={(winnerRule) => update({ winnerRule })} />
+            <StageOverrides fields={['winnerRule']} dirty={dirty} />
           </section>
         )}
 
@@ -141,12 +181,32 @@ export function EventSettings() {
         <section className="card stack">
           <h3>{t('settings.builtinMetrics')}</h3>
           <ul className="chips">
-            {BUILTIN_METRICS[draft.mode].map((m) => (
+            {BUILTIN_METRICS[draft.mode].filter((m) => !m.optional).map((m) => (
               <li key={m.id} className="chip">
                 {text(m.label, lang)} <span className="muted">({t(`side.${m.side}`)}, {m.min}–{isTime(m) ? `${m.max / 1000}s` : m.max})</span>
               </li>
             ))}
           </ul>
+          {optional.length > 0 && (
+            <>
+              <div className="checks">
+                {optional.map((m) => (
+                  <label key={m.id} className="check">
+                    <input
+                      type="checkbox"
+                      checked={draft.optionalMetrics[m.id as OptionalMetricId]}
+                      onChange={(e) => update({ optionalMetrics: { ...draft.optionalMetrics, [m.id]: e.target.checked } })}
+                    />
+                    <span>
+                      {text(m.label, lang)} <span className="muted">({t(`side.${m.side}`)}, {m.min}–{m.max})</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+              <p className="hint">{t('settings.optionalMetricsHint')}</p>
+              <StageOverrides fields={['deathHooks', 'escapes']} dirty={dirty} />
+            </>
+          )}
           <h3>{t('settings.customMetrics')}</h3>
           {draft.customMetrics.map((m, i) => (
             <div key={i} className="metric-row">
@@ -212,5 +272,30 @@ export function EventSettings() {
       <RehearsalPanel />
       <DeletePanel />
     </div>
+  );
+}
+
+/** Says that stages can override the settings above, and which ones do. */
+function StageOverrides({ fields, dirty }: { fields: RuleField[]; dirty: boolean }) {
+  const { t, lang } = useI18n();
+  const { state } = useStream();
+  const openStages = useContext(OpenStagesContext);
+  const stages = sortedStages(state).filter((st) => overriddenFields(st.rules).some((f) => fields.includes(f)));
+  return (
+    <p className="hint">
+      {t('settings.stageOverridable')}
+      {stages.length > 0 && <strong> {t('settings.stageOverrides', { stages: stages.map((st) => text(st.label, lang)).join(t('stages.rules.listSep')) })}</strong>}{' '}
+      {openStages && (
+        <button
+          type="button"
+          className="btn-sm btn-ghost"
+          onClick={() => {
+            if (!dirty || confirm(t('settings.leaveUnsaved'))) openStages();
+          }}
+        >
+          {t('settings.openStages')}
+        </button>
+      )}
+    </p>
   );
 }

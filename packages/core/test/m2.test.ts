@@ -68,6 +68,31 @@ describe('configSeedEvents', () => {
   });
 });
 
+describe('scoring settings', () => {
+  const cfg = {
+    optionalMetrics: { deathHooks: true, escapes: false },
+    unpoweredFullHooksCheck: true,
+    winnerRule: { order: ['hookStages', 'deathHooks'] },
+  };
+  it('default to off, and are copied by the seed', () => {
+    expect(project([]).state.config).toMatchObject({ optionalMetrics: { deathHooks: false, escapes: false }, unpoweredFullHooksCheck: false, winnerRule: null });
+    const src = project([...base, { type: 'config.set', payload: cfg }]);
+    expect(project(configSeedEvents(src.state)).state.config).toMatchObject(cfg);
+  });
+  it('a rule can be cleared, and turning a metric off keeps its values', () => {
+    const r = { matchupId: 'mx', game: 0, half: 0 } as const;
+    const p = project([
+      ...base,
+      { type: 'matchup.upsert', payload: { id: 'mx', stageId: 's', bestOf: 1, slotA: { kind: 'team', teamId: 't1' }, slotB: { kind: 'team', teamId: 't2' } } },
+      { type: 'config.set', payload: cfg },
+      { type: 'metric.set', payload: { ref: r, metric: 'deathHooks', value: 3 } },
+      { type: 'config.set', payload: { winnerRule: null, optionalMetrics: { deathHooks: false, escapes: false } } },
+    ]);
+    expect(p.state.config.winnerRule).toBeNull();
+    expect(p.state.matchups.mx!.games[0]!.halves[0].values).toEqual({ deathHooks: 3 });
+  });
+});
+
 describe('checkExportLog', () => {
   const e = (seq: number, ts: number, ev: EventInput = { type: 'team.remove', payload: { id: 'x' } }) => ({ ...ev, seq, ts, actor: 'a' }) as LogEntry;
   it('accepts contiguous monotonic logs and rejects others', () => {

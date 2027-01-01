@@ -1,24 +1,37 @@
-import type { EventConfig, MetricDef, Mode } from './types';
+import type { EventConfig, MetricDef, Mode, OptionalMetricId } from './types';
 
 export const BUILTIN_METRICS: Record<Mode, MetricDef[]> = {
   '1v4': [
     { id: 'gens', label: { primary: 'Gens', en: 'Gens', ja: '発電機' }, kind: 'count', side: 'survivor', min: 0, max: 5, builtin: true },
     { id: 'hookStages', label: { primary: 'Hook stages', en: 'Hook stages', ja: 'フックステージ' }, kind: 'count', side: 'killer', min: 0, max: 12, builtin: true },
     { id: 'freshHooks', label: { primary: 'Fresh hooks', en: 'Fresh hooks', ja: '初吊り' }, kind: 'count', side: 'killer', min: 0, max: 4, builtin: true },
+    // Survivors who reached their 2nd hook stage, including those who died on a hook later.
+    { id: 'deathHooks', label: { primary: 'Death hooks', en: 'Death hooks', ja: '2吊り' }, kind: 'count', side: 'killer', min: 0, max: 4, builtin: true, optional: true },
+    { id: 'escapes', label: { primary: 'Escapes', en: 'Escapes', ja: '脱出' }, kind: 'count', side: 'survivor', min: 0, max: 4, builtin: true, optional: true },
   ],
   '1v1': [
     { id: 'chaseTimeMs', label: { primary: 'Chase time', en: 'Chase time', ja: 'チェイス時間' }, kind: 'time', side: 'survivor', min: 0, max: 3_600_000, builtin: true },
   ],
 };
 
-/** Built-in metrics for the event mode followed by organizer-defined custom metrics. */
-export function metricsFor(config: Pick<EventConfig, 'mode' | 'customMetrics'>): MetricDef[] {
-  const builtin = BUILTIN_METRICS[config.mode];
+/** What the metrics of an event depend on. Without `optionalMetrics`, the optional ones are off. */
+export type MetricsConfig = Pick<EventConfig, 'mode' | 'customMetrics'> & Partial<Pick<EventConfig, 'optionalMetrics'>>;
+
+/** Built-in metrics of the event mode, without the optional ones the organizer left off. */
+export const builtinMetricsFor = (config: Omit<MetricsConfig, 'customMetrics'>): MetricDef[] =>
+  BUILTIN_METRICS[config.mode].filter((m) => !m.optional || !!config.optionalMetrics?.[m.id as OptionalMetricId]);
+
+/**
+ * Built-in metrics that are on, followed by organizer-defined custom metrics. A custom metric that has
+ * the id of a built-in one is left out, but only while that built-in metric is on.
+ */
+export function metricsFor(config: MetricsConfig): MetricDef[] {
+  const builtin = builtinMetricsFor(config);
   const ids = new Set(builtin.map((m) => m.id));
   return [...builtin, ...config.customMetrics.filter((m) => !ids.has(m.id)).map((m) => ({ ...m, builtin: false }))];
 }
 
-export function metricById(config: Pick<EventConfig, 'mode' | 'customMetrics'>, id: string): MetricDef | undefined {
+export function metricById(config: MetricsConfig, id: string): MetricDef | undefined {
   return metricsFor(config).find((m) => m.id === id);
 }
 

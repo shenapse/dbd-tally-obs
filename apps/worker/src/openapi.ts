@@ -360,17 +360,18 @@ export function openApiDocument(): Json {
             matchup: {
               type: ['object', 'null'],
               description:
-                '`{id, context, bestOf, a, b, winner, current: {game, half, marked}, games}`. `a`/`b`: `{id, name, short, color, logoUrl, players, score, role: killer|survivor|null, metrics}` ' +
-                '(`metrics` of the current half; `id` and `name` are null while the slot is undecided). ' +
+                '`{id, context, bestOf, metrics, a, b, winner, current: {game, half, marked}, games}`. `a`/`b`: `{id, name, short, color, logoUrl, players, score, role: killer|survivor|null, metrics}` ' +
+                '(`metrics` of a side: in the current half; `id` and `name` are null while the slot is undecided). ' +
                 '`games`: `{number, killer, map, pickedBy, winner: a|b|draw|null, halves: [{number, killer: a|b|null, a: Metric[], b: Metric[]}, …]}`. ' +
                 'Metric: `{id, label, kind: count|time, value, max, ticking, penalty}`; times are in ms, penalties are already in `value`. ' +
-                'While `ticking`, add the time since the message arrived, up to `max`.',
+                'While `ticking`, add the time since the message arrived, up to `max`. ' +
+                '`metrics` of the matchup: `{id, label, kind, max}` of every metric in use, which can differ per stage.',
             },
             stage: { type: ['object', 'null'], description: '`{id, kind, label}` of the stage in focus.' },
             groups: {
               type: 'array',
               items: { type: 'object' },
-              description: 'Tables of the groups in focus: `{id, label, rows: [{id, name, short, color, logoUrl, rank, advances, played, wins, losses, totals: Metric[]}]}`.',
+              description: 'Tables of the groups in focus: `{id, label, metrics: [{id, label, kind, max}], rows: [{id, name, short, color, logoUrl, rank, advances, played, wins, losses, totals: Metric[]}]}`. `totals` follow the order of `metrics`; a `value` of null means the metric is off in the stages of the team\'s matchups.',
             },
             matchups: {
               type: 'array',
@@ -395,10 +396,16 @@ export function openApiDocument(): Json {
             config: {
               type: 'object',
               description:
-                'Event config: `name` (I18nText), `mode` (`1v4`|`1v1`), `customMetrics`, `killers` ({id, name, mapIds?}[]; no `mapIds` = any map), ' +
+                'Event config: `name` (I18nText), `mode` (`1v4`|`1v1`), `customMetrics`, ' +
+                '`optionalMetrics` ({deathHooks, escapes}: 1v4 built-in metrics that are off by default; values of a metric that is off stay in `values` but don\'t count), `killers` ({id, name, mapIds?}[]; no `mapIds` = any map), ' +
                 '`maps` ({id, name}[]), `pickerPlaysKillerFirst` (rule: the team that picks the killer plays it in the 1st half), ' +
                 '`hookPenalty` ({enabled, unit}; optional rule-violation penalties, 1v4 only), ' +
-                '`hookStatsCheck` (1v4: a set winner is declared only when ceil(hookStages / 3) <= freshHooks, or after staff confirm a mismatch), `defaultBestOf`, `theme`, `sandbox` (rehearsal copy).',
+                '`hookStatsCheck` (1v4: hook stages come only from hooks, so they are also checked against the number of hooked survivors, e.g. ceil(hookStages / 3) <= freshHooks), ' +
+                '`unpoweredFullHooksCheck` (1v4: a finished half with fewer than 5 gens needs 12 hook stages), ' +
+                '`winnerRule` ({order: metricId[]} or null; 1v4: the first count metric that differs gives the set winner by rule, the larger number wins). ' +
+                'A set winner over stats that can\'t happen together (`inconsistent_stats`) or against the winner rule (`winner_rule_mismatch`) is accepted only after staff confirm it. ' +
+                'A stage can override `optionalMetrics`, `hookStatsCheck`, `unpoweredFullHooksCheck` and `winnerRule` for its matchups (see `stages[].rules`). ' +
+                '`defaultBestOf`, `theme`, `sandbox` (rehearsal copy).',
             },
             audienceFormats: {
               type: ['array', 'null'],
@@ -415,7 +422,9 @@ export function openApiDocument(): Json {
             stages: {
               type: 'object',
               additionalProperties: { type: 'object' },
-              description: 'Stage id → `{id, kind: groups|single_elim|double_elim|custom, label, order, bestOf}`.',
+              description: 'Stage id → `{id, kind: groups|single_elim|double_elim|custom, label, order, bestOf, rules?}`. ' +
+                '`rules` overrides 1v4 event settings in this stage: `{optionalMetrics?: {deathHooks?, escapes?}, hookStatsCheck?, unpoweredFullHooksCheck?, winnerRule?}`. ' +
+                'An absent field is inherited from `config`; `winnerRule: null` means no rule in this stage. Set with `stage.setRules` (organizer only).',
             },
             groups: {
               type: 'object',

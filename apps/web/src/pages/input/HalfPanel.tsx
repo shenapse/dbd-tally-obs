@@ -1,10 +1,11 @@
 import { useId, useState, type FormEvent } from 'react';
 import {
   adjustedValue,
+  configForMatchup,
   creditedSide,
   formatMs,
   formatPenalty,
-  hookStatsIssue,
+  halfStatsIssues,
   hookPenalty,
   isTimerRunning,
   metricsFor,
@@ -26,7 +27,7 @@ import { halfKey, isCollapsed, resetCollapsed, setCollapsed, useCollapseChoices 
 import { useNow, useStream } from '../../lib/streamContext';
 import { useToast } from '../../lib/toast';
 import { useConfirmFirstKiller } from '../../lib/useConfirmFirstKiller';
-import { freshRange, useHookCheck } from '../../lib/useHookCheck';
+import { useStatsCheck } from '../../lib/useStatsCheck';
 import { setLiveEvent, withLive } from './live';
 import { PenaltyEditor } from './PenaltyEditor';
 
@@ -46,7 +47,8 @@ export function HalfPanel({ m, game, half, canEdit, active, onFocus }: Props) {
   const h = g.halves[half];
   const confirmFirst = useConfirmFirstKiller(m);
   const ref: HalfRef = { matchupId: m.id, game, half };
-  const metrics = metricsFor(s.state.config);
+  const config = configForMatchup(s.state, m);
+  const metrics = metricsFor(config);
   const uid = useId();
   useCollapseChoices();
   const key = halfKey(s.eventId, ref);
@@ -56,18 +58,18 @@ export function HalfPanel({ m, game, half, canEdit, active, onFocus }: Props) {
   const otherLocked = !!g.halves[half === 0 ? 1 : 0].locked;
   const editable = canEdit && !locked;
   const timerRunning = Object.keys(h.timers).length > 0;
-  const { confirmMismatch } = useHookCheck();
+  const { issueText, confirmLock } = useStatsCheck(m);
   /** Counting is never refused, so mid-count (stage pressed before the fresh hook) this shows for a moment. */
-  const hookIssue = hookStatsIssue(s.state.config, h);
+  const issues = halfStatsIssues(config, h, locked || g.declaredWinner !== null);
   const toggleLock = async () => {
     if (locked && !confirm(t('input.confirmUnlock', { game: game + 1, n: half + 1 }))) return;
-    if (!locked && !confirmMismatch(g, game, 'lock', [half]).ok) return;
+    if (!locked && !confirmLock(g, game, [half])) return;
     // A locked half folds away and an unlocked one opens, unless staff choose otherwise afterwards.
     if (await s.append([{ type: 'half.setLock', payload: { ref, locked: !locked } }])) resetCollapsed(key);
   };
   const chooseKiller = (side: AB) => {
     // Clicking the chosen side clears it, except under the picker rule: there it was filled in, not clicked.
-    if (h.killer === side && ruleFirstKiller(s.state.config, g)) return;
+    if (h.killer === side && ruleFirstKiller(config, g)) return;
     const killer = h.killer === side ? null : side;
     if (killer && !confirmFirst(g, half === 0 ? killer : otherSide(killer))) return;
     const ev = { type: 'half.setKiller', payload: { ref, killer } } as const;
@@ -144,10 +146,12 @@ export function HalfPanel({ m, game, half, canEdit, active, onFocus }: Props) {
       </div>
       {collapsed && <HalfSummary m={m} game={game} half={half} />}
       <div role="status">
-        {hookIssue && (
-          <p className="notice warn hook-mismatch">
-            {t('input.hookMismatch', { stages: hookIssue.hookStages, fresh: hookIssue.freshHooks, range: freshRange(hookIssue) })}
-          </p>
+        {issues.length > 0 && (
+          <div className="notice warn stats-mismatch">
+            {issues.map((x) => (
+              <p key={x.rule}>{issueText(x)}</p>
+            ))}
+          </div>
         )}
       </div>
       <div id={`${uid}-body`} className="half-body" hidden={collapsed}>
@@ -178,7 +182,7 @@ export function HalfPanel({ m, game, half, canEdit, active, onFocus }: Props) {
           </div>
         )}
         {/* Remounted when the sides change: an unsaved penalty must not end up on the other team. Also when locked, so a draft doesn't outlive the lock. */}
-        {h.killer && penaltiesOn(s.state.config) && <PenaltyEditor key={`${h.killer}-${locked}`} m={m} half={h} halfRef={ref} canEdit={editable} />}
+        {h.killer && penaltiesOn(config) && <PenaltyEditor key={`${h.killer}-${locked}`} m={m} half={h} halfRef={ref} canEdit={editable} />}
       </div>
     </section>
   );
@@ -192,9 +196,10 @@ function HalfSummary({ m, game, half }: { m: Matchup; game: number; half: 0 | 1 
   const h = g.halves[half];
   const running = Object.keys(h.timers).length > 0;
   useNow(47, running);
-  const stats = metricsFor(s.state.config).map((d) => {
-    const v = d.kind === 'time' ? metricValue(h, d, s.serverNow()) : adjustedValue(s.state.config, h, d);
-    const p = hookPenalty(s.state.config, h, d);
+  const config = configForMatchup(s.state, m);
+  const stats = metricsFor(config).map((d) => {
+    const v = d.kind === 'time' ? metricValue(h, d, s.serverNow()) : adjustedValue(config, h, d);
+    const p = hookPenalty(config, h, d);
     return { id: d.id, label: text(d.label, lang), value: `${formatMetric(d, v)}${p ? ` (${formatPenalty(p)})` : ''}` };
   });
   return (
@@ -232,7 +237,8 @@ function CountPad({ def, half, halfRef, canEdit, label, team }: PadProps) {
   const { t } = useI18n();
   const s = useStream();
   const v = half.values[def.id] ?? 0;
-  const penalty = hookPenalty(s.state.config, half, def);
+  const config = configForMatchup(s.state, s.state.matchups[halfRef.matchupId]);
+  const penalty = hookPenalty(config, half, def);
   const inc = (delta: number) => {
     const ev = { type: 'metric.inc', payload: { ref: halfRef, metric: def.id, delta } } as const;
     return s.append(delta > 0 ? withLive(s.state, halfRef, [ev]) : [ev]);
@@ -255,7 +261,7 @@ function CountPad({ def, half, halfRef, canEdit, label, team }: PadProps) {
         </button>
       </div>
       {penalty && (
-        <div className="pad-note">{t('input.adjusted', { v: formatMetric(def, adjustedValue(s.state.config, half, def)), p: formatPenalty(penalty) })}</div>
+        <div className="pad-note">{t('input.adjusted', { v: formatMetric(def, adjustedValue(config, half, def)), p: formatPenalty(penalty) })}</div>
       )}
       <SetField
         label={`${label} (${team})`}

@@ -198,9 +198,9 @@ function FormatEditor({
   const langLabel = useId();
   const refs = { full: useRef<HTMLTextAreaElement>(null), short: useRef<HTMLTextAreaElement>(null) };
   const [focus, setFocus] = useState<Slot>('full');
-  const catalog = useMemo(() => placeholderCatalog(s.state.config, audience), [s.state.config, audience]);
+  const catalog = useMemo(() => placeholderCatalog(s.state, audience), [s.state, s.version, audience]);
   const known = useMemo(() => new Set(catalog.map((p) => p.name)), [catalog]);
-  const privateNames = useMemo(() => new Set(placeholderCatalog(s.state.config, 'participant').filter((p) => p.participantOnly).map((p) => p.name)), [s.state.config]);
+  const privateNames = useMemo(() => new Set(placeholderCatalog(s.state, 'participant').filter((p) => p.participantOnly).map((p) => p.name)), [s.state, s.version]);
   const own = f[lang];
   const other: Lang = lang === 'en' ? 'ja' : 'en';
   const L = own ?? formatLang(f, lang)!;
@@ -379,7 +379,8 @@ function placeholderHint(t: ReturnType<typeof useI18n>['t'], p: PlaceholderInfo,
   if (p.metric) {
     const who = p.name[0];
     const key: MessageKey = who === 'A' ? 'fmt.ph.metricA' : who === 'B' ? 'fmt.ph.metricB' : who === 'K' ? 'fmt.ph.metricK' : 'fmt.ph.metricS';
-    return t(key, { metric: text(p.metric.label, lang) });
+    const hint = t(key, { metric: text(p.metric.label, lang) });
+    return p.stageOnly ? `${hint} ${t('fmt.ph.stageOnly')}` : hint;
   }
   return t(`fmt.ph.${p.name}` as MessageKey);
 }

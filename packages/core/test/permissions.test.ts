@@ -25,6 +25,7 @@ const SAMPLES: Record<Exclude<EventType, 'revoke'>, EventInput> = {
   'team.upsert': team('t1'),
   'team.remove': { type: 'team.remove', payload: { id: 't1' } },
   'stage.upsert': stage('s1'),
+  'stage.setRules': { type: 'stage.setRules', payload: { stageId: 's1', rules: { hookStatsCheck: false } } },
   'stage.remove': { type: 'stage.remove', payload: { id: 's1' } },
   'group.upsert': { type: 'group.upsert', payload: { id: 'g1', stageId: 's1', label: { primary: 'G' }, order: 0, teamIds: [] } },
   'group.remove': { type: 'group.remove', payload: { id: 'g1' } },
@@ -69,7 +70,7 @@ describe('authorize: role × event-type matrix', () => {
   const expected = (role: Role, type: EventType): string | null => {
     if (role === 'caster' || role === 'api') return 'forbidden';
     if (role === 'organizer') return null;
-    if (role === 'operator') return type === 'config.set' ? 'forbidden' : null;
+    if (role === 'operator') return type === 'config.set' || type === 'stage.setRules' ? 'forbidden' : null;
     return INPUT_TYPES.has(type) ? null : 'forbidden';
   };
   for (const role of ROLES) {
@@ -85,9 +86,9 @@ describe('authorize: role × event-type matrix', () => {
 });
 
 describe('authorize: operator revokes', () => {
-  it('cannot undo or redo a config.set; other revokes (incl. unknown targets, left to validate) pass', () => {
+  it.each(['config.set', 'stage.setRules'] as const)('cannot undo or redo a %s; other revokes (incl. unknown targets, left to validate) pass', (type) => {
     const l = new LogBuilder();
-    const cfg = l.add(SAMPLES['config.set']);
+    const cfg = l.add(SAMPLES[type]);
     const undo = l.add({ type: 'revoke', payload: { seq: cfg.seq } }, undefined, 'organizer');
     const lk = (s: number) => l.entries.find((e) => e.seq === s);
     const op: AuthContext = { role: 'operator', linkId: 'op', claims: new Map(), lookup: lk };
